@@ -1,0 +1,183 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-07 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-07 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Fabrigray ERP",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Jefe de Bodega",
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "name": "Completado Masivo Bodega Pedido",
+ "autoname": "CMBP-.YYYY.-.#######",
+ "title_field": "pick_list",
+ "description": "Resultado por pedido de un Completado Masivo Bodega. Solo lo escribe fabergray_erp.completado_masivo_service.",
+ "fields": [
+  {
+   "fieldname": "completado_masivo",
+   "fieldtype": "Link",
+   "label": "Completado masivo",
+   "read_only": 1,
+   "options": "Completado Masivo Bodega",
+   "reqd": 1,
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "pick_list",
+   "fieldtype": "Link",
+   "label": "Pick List",
+   "read_only": 1,
+   "options": "Pick List",
+   "reqd": 1,
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Link",
+   "label": "Pedido (Sales Order)",
+   "read_only": 1,
+   "options": "Sales Order"
+  },
+  {
+   "fieldname": "commercial_name",
+   "fieldtype": "Data",
+   "label": "Pedido",
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Cliente",
+   "read_only": 1,
+   "options": "Customer"
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Nombre del cliente",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_preview",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "item_count",
+   "fieldtype": "Int",
+   "label": "Productos",
+   "read_only": 1
+  },
+  {
+   "fieldname": "preview_fill",
+   "fieldtype": "Long Text",
+   "label": "Cantidades a completar (vista previa)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "preview_without_stock",
+   "fieldtype": "Check",
+   "label": "Sin inventario suficiente en la vista previa",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_result",
+   "fieldtype": "Section Break",
+   "label": "Resultado"
+  },
+  {
+   "fieldname": "result",
+   "fieldtype": "Select",
+   "label": "Resultado",
+   "read_only": 1,
+   "options": "Pendiente\nCompletado\nOmitido\nError",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "completed_without_stock",
+   "fieldtype": "Check",
+   "label": "Completado sin inventario",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "message",
+   "fieldtype": "Small Text",
+   "label": "Detalle",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_result",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "processed_on",
+   "fieldtype": "Datetime",
+   "label": "Procesado el",
+   "read_only": 1
+  },
+  {
+   "fieldname": "stock_entry",
+   "fieldtype": "Link",
+   "label": "Salida de inventario",
+   "read_only": 1,
+   "options": "Stock Entry"
+  },
+  {
+   "fieldname": "filled_lines",
+   "fieldtype": "Long Text",
+   "label": "Cantidades completadas administrativamente",
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "completado_masivo",
+  "pick_list",
+  "sales_order",
+  "commercial_name",
+  "customer",
+  "customer_name",
+  "column_break_preview",
+  "item_count",
+  "preview_fill",
+  "preview_without_stock",
+  "section_break_result",
+  "result",
+  "completed_without_stock",
+  "message",
+  "column_break_result",
+  "processed_on",
+  "stock_entry",
+  "filled_lines"
+ ]
+}

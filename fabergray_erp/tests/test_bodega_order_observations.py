@@ -382,6 +382,8 @@ class TestReadOnlyAndPickingUnchanged(_ObservationsBodegaWorld):
 					# HOTFIX cantidades divididas: commercial-line actions.
 					"set_group_picked_qty",
 					"report_group_shortage",
+					# BODEGA-OPT: one server-side page of the queue (read-only).
+					"get_queue_page",
 				]
 			),
 		)

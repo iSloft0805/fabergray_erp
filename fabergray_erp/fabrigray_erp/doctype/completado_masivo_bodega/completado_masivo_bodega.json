@@ -1,0 +1,261 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-07 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-07 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Fabrigray ERP",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Jefe de Bodega",
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "name": "Completado Masivo Bodega",
+ "autoname": "CMB-.YYYY.-.#####",
+ "title_field": "requested_by",
+ "description": "Lote de «Completar pedidos en alistamiento» (Bodega). Solo lo escribe fabergray_erp.completado_masivo_service.",
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Empresa",
+   "read_only": 1,
+   "options": "Company",
+   "in_list_view": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Estado",
+   "read_only": 1,
+   "options": "En cola\nEn proceso\nInterrumpido\nCompletado\nCompletado con errores\nCerrado",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "requested_by",
+   "fieldtype": "Link",
+   "label": "Ejecutado por",
+   "read_only": 1,
+   "options": "User",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "physical_confirmed",
+   "fieldtype": "Check",
+   "label": "Alistamiento físico confirmado",
+   "read_only": 1
+  },
+  {
+   "fieldname": "confirmation_text",
+   "fieldtype": "Small Text",
+   "label": "Texto de la confirmación",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_criteria",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "date_from",
+   "fieldtype": "Date",
+   "label": "Desde",
+   "read_only": 1
+  },
+  {
+   "fieldname": "date_to",
+   "fieldtype": "Date",
+   "label": "Hasta",
+   "read_only": 1
+  },
+  {
+   "fieldname": "search",
+   "fieldtype": "Data",
+   "label": "Búsqueda",
+   "read_only": 1
+  },
+  {
+   "fieldname": "force_policy_enabled",
+   "fieldtype": "Check",
+   "label": "«Completar sin inventario» activa al confirmar",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_totals",
+   "fieldtype": "Section Break",
+   "label": "Resultado"
+  },
+  {
+   "fieldname": "total_selected",
+   "fieldtype": "Int",
+   "label": "Pedidos seleccionados",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "processed_count",
+   "fieldtype": "Int",
+   "label": "Procesados",
+   "read_only": 1
+  },
+  {
+   "fieldname": "completed_count",
+   "fieldtype": "Int",
+   "label": "Completados",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "column_break_totals",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "completed_without_stock_count",
+   "fieldtype": "Int",
+   "label": "Completados sin inventario",
+   "read_only": 1
+  },
+  {
+   "fieldname": "skipped_count",
+   "fieldtype": "Int",
+   "label": "Omitidos",
+   "read_only": 1
+  },
+  {
+   "fieldname": "failed_count",
+   "fieldtype": "Int",
+   "label": "Errores",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_execution",
+   "fieldtype": "Section Break",
+   "label": "Ejecución"
+  },
+  {
+   "fieldname": "queued_on",
+   "fieldtype": "Datetime",
+   "label": "En cola desde",
+   "read_only": 1
+  },
+  {
+   "fieldname": "started_on",
+   "fieldtype": "Datetime",
+   "label": "Inicio",
+   "read_only": 1
+  },
+  {
+   "fieldname": "finished_on",
+   "fieldtype": "Datetime",
+   "label": "Fin",
+   "read_only": 1
+  },
+  {
+   "fieldname": "heartbeat_on",
+   "fieldtype": "Datetime",
+   "label": "Último avance",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_execution",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "client_request_id",
+   "fieldtype": "Data",
+   "label": "Clave de idempotencia",
+   "read_only": 1,
+   "unique": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "active_company_lock",
+   "fieldtype": "Data",
+   "label": "Bloqueo activo por empresa",
+   "read_only": 1,
+   "unique": 1,
+   "no_copy": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "worker_token",
+   "fieldtype": "Data",
+   "label": "Token del proceso",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "job_id",
+   "fieldtype": "Data",
+   "label": "Job",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "last_error",
+   "fieldtype": "Small Text",
+   "label": "Último error",
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "company",
+  "status",
+  "requested_by",
+  "physical_confirmed",
+  "confirmation_text",
+  "column_break_criteria",
+  "date_from",
+  "date_to",
+  "search",
+  "force_policy_enabled",
+  "section_break_totals",
+  "total_selected",
+  "processed_count",
+  "completed_count",
+  "column_break_totals",
+  "completed_without_stock_count",
+  "skipped_count",
+  "failed_count",
+  "section_break_execution",
+  "queued_on",
+  "started_on",
+  "finished_on",
+  "heartbeat_on",
+  "column_break_execution",
+  "client_request_id",
+  "active_company_lock",
+  "worker_token",
+  "job_id",
+  "last_error"
+ ]
+}

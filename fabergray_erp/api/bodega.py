@@ -269,6 +269,289 @@ def get_queue():
 	names = [pl.name for pl in pick_lists]
 	shortage_pick_lists = _open_shortage_pick_lists(names)
 
+	buckets = {bucket: [] for bucket in QUEUE_BUCKETS}
+	for pl, entry in zip(pick_lists, _queue_entries(pick_lists)):
+		buckets[_pick_list_bucket(pl, shortage_pick_lists)].append(entry)
+
+	# Global Bodega policy (fulfillment.bodega_settings), shown on every screen.
+	buckets["force_complete_without_stock"] = bodega_settings.state()
+	return buckets
+
+
+# ---------------------------------------------------------------------------
+# BODEGA-OPT -- "Pedidos por gestionar": server-side pagination and search.
+#
+# get_queue() above still returns every visible Pick List (other screens and
+# tests rely on it); the Bodega page itself now reads one page at a time
+# through get_queue_page(). Same permission model: frappe.get_list on Pick
+# List (Role + User Permissions, the per-Warehouse scoping of the Bodega role
+# included), the company boundary of permission_conditions on top, and the
+# SAME bucket rule (_pick_list_bucket()) -- a card can never land in a
+# different state here than in get_queue().
+# ---------------------------------------------------------------------------
+
+#: Scopes a caller may ask for. "activos" (default) = every draft (pendientes
+#: + en alistamiento + con faltantes); "listos" and "todos" are the explicit
+#: historical queries (submitted Pick Lists only ever appear through them).
+QUEUE_SCOPES = ("activos", "pendientes", "en_alistamiento", "con_faltantes", "listos", "todos")
+QUEUE_PAGE_LENGTHS = (20, 50, 100)
+QUEUE_DEFAULT_PAGE_LENGTH = 20
+QUEUE_SEARCH_MAX_LENGTH = 100
+#: Caps of the two auxiliary search lookups (customer display name, Sales
+#: Order name) -- a search never expands into an unbounded IN list.
+QUEUE_SEARCH_LOOKUP_LIMIT = 500
+BULK_COMPLETE_ROLES = ("Jefe de Bodega", "System Manager")
+
+_QUEUE_FIELDS = [
+	"name",
+	"docstatus",
+	"status",
+	"purpose",
+	"parent_warehouse",
+	"customer",
+	"fg_started_by",
+	"fg_started_on",
+	"modified",
+	"creation",
+]
+
+
+class QueueFilterError(frappe.ValidationError):
+	pass
+
+
+def _queue_date(value, label):
+	if value in (None, ""):
+		return None
+	try:
+		return frappe.utils.getdate(value)
+	except Exception:
+		frappe.throw(_("{0}: fecha inválida.").format(label), QueueFilterError)
+
+
+def _parse_queue_args(scope, search, date_from, date_to, page, page_length):
+	scope = scope or "activos"
+	if scope not in QUEUE_SCOPES:
+		frappe.throw(_("Estado de pedidos inválido."), QueueFilterError)
+	search = (search or "").strip()
+	if len(search) > QUEUE_SEARCH_MAX_LENGTH:
+		frappe.throw(
+			_("La búsqueda no puede superar {0} caracteres.").format(QUEUE_SEARCH_MAX_LENGTH), QueueFilterError
+		)
+	date_from = _queue_date(date_from, _("Desde"))
+	date_to = _queue_date(date_to, _("Hasta"))
+	if date_from and date_to and date_from > date_to:
+		frappe.throw(_("La fecha «Desde» no puede ser posterior a «Hasta»."), QueueFilterError)
+	page = max(frappe.utils.cint(page) or 1, 1)
+	page_length = frappe.utils.cint(page_length) or QUEUE_DEFAULT_PAGE_LENGTH
+	if page_length not in QUEUE_PAGE_LENGTHS:
+		frappe.throw(_("Cantidad de pedidos por página inválida."), QueueFilterError)
+	return scope, search, date_from, date_to, page, page_length
+
+
+def _queue_company_filter():
+	"""[] filters for the caller's companies; None when the caller may see
+	none at all (fails closed, like permission_conditions)."""
+	from fabergray_erp.permission_conditions import _allowed_companies
+
+	companies = _allowed_companies()
+	if companies is None:
+		return []
+	if not companies:
+		return None
+	return [["company", "in", companies]]
+
+
+def _like(text):
+	return "%{0}%".format(text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_"))
+
+
+def _queue_search_or_filters(search):
+	"""OR conditions for a free-text search: Pick List number, Customer ID,
+	Customer display name (partial) and Sales Order / commercial PEDIDO-N
+	number. The two lookups are name-only and capped; the Pick List query
+	that uses them stays permission-filtered by frappe.get_list."""
+	if not search:
+		return None
+	pattern = _like(search)
+	or_filters = [["name", "like", pattern], ["customer", "like", pattern]]
+	customers = frappe.get_all(
+		"Customer",
+		filters={"customer_name": ["like", pattern]},
+		pluck="name",
+		limit=QUEUE_SEARCH_LOOKUP_LIMIT,
+	)
+	if customers:
+		or_filters.append(["customer", "in", customers])
+	by_order = frappe.get_all(
+		"Pick List Item",
+		filters={"parenttype": "Pick List", "sales_order": ["like", pattern]},
+		pluck="parent",
+		distinct=True,
+		limit=QUEUE_SEARCH_LOOKUP_LIMIT,
+	)
+	if by_order:
+		or_filters.append(["name", "in", by_order])
+	return or_filters
+
+
+def _open_shortage_draft_pick_lists():
+	"""Every Pick List with an OPEN Reporte de Faltante the caller can read
+	(the same relation as _open_shortage_pick_lists(), without a name list:
+	open reports are few by nature)."""
+	return set(
+		frappe.get_list(
+			"Reporte de Faltante",
+			filters={"status": ["in", OPEN_SHORTAGE_STATUSES], "pick_list": ["is", "set"]},
+			pluck="pick_list",
+			distinct=True,
+			limit_page_length=0,
+		)
+	)
+
+
+def _bucket_segment_filters(bucket, shortage):
+	"""Pick List filters that select exactly one _pick_list_bucket() value,
+	or None when the bucket is empty by construction."""
+	shortage = sorted(shortage)
+	if bucket == "listos":
+		return [["docstatus", "=", 1]]
+	if bucket == "con_faltantes":
+		return [["docstatus", "=", 0], ["name", "in", shortage]] if shortage else None
+	filters = [["docstatus", "=", 0]]
+	if shortage:
+		filters.append(["name", "not in", shortage])
+	if bucket == "en_alistamiento":
+		filters.append(["fg_started_by", "is", "set"])
+	else:  # pendientes
+		filters.append(["fg_started_by", "is", "not set"])
+	return filters
+
+
+#: Order of the segments of each scope: shortages first, then the oldest
+#: active orders; history (listos) newest first and always last.
+_SCOPE_SEGMENTS = {
+	"activos": (("con_faltantes", "creation asc"), ("en_alistamiento+pendientes", "creation asc")),
+	"con_faltantes": (("con_faltantes", "creation asc"),),
+	"en_alistamiento": (("en_alistamiento", "creation asc"),),
+	"pendientes": (("pendientes", "creation asc"),),
+	"listos": (("listos", "creation desc"),),
+	"todos": (
+		("con_faltantes", "creation asc"),
+		("en_alistamiento+pendientes", "creation asc"),
+		("listos", "creation desc"),
+	),
+}
+
+
+def _segment_filters(segment, shortage):
+	if segment == "en_alistamiento+pendientes":
+		filters = [["docstatus", "=", 0]]
+		if shortage:
+			filters.append(["name", "not in", sorted(shortage)])
+		return filters
+	return _bucket_segment_filters(segment, shortage)
+
+
+def _count_pick_lists(filters, or_filters=None):
+	rows = frappe.get_list(
+		"Pick List", filters=filters, or_filters=or_filters, fields=[{"COUNT": "name", "as": "total"}], limit_page_length=0
+	)
+	return frappe.utils.cint(rows[0].total) if rows else 0
+
+
+@frappe.whitelist()
+def get_queue_page(scope=None, search=None, date_from=None, date_to=None, page=1, page_length=None):
+	"""One page of the Bodega queue, filtered, searched and paginated in the
+	database. Default (scope "activos"): only operational drafts --
+	pendientes, en alistamiento, con faltantes -- shortages first, then the
+	oldest. Completed (submitted) orders only through "listos"/"todos".
+	Cancelled Pick Lists are never listed. Returns the page rows, the total,
+	the per-state counts of the current filters (`counts`) and the global
+	ones of the four cards (`stats`)."""
+	_require_login()
+	frappe.has_permission("Pick List", "read", throw=True)
+	scope, search, date_from, date_to, page, page_length = _parse_queue_args(
+		scope, search, date_from, date_to, page, page_length
+	)
+
+	company_filter = _queue_company_filter()
+	base = list(company_filter or [])
+	filtered = list(base)
+	if date_from:
+		filtered.append(["creation", ">=", f"{date_from} 00:00:00"])
+	if date_to:
+		filtered.append(["creation", "<=", f"{date_to} 23:59:59.999999"])
+	or_filters = _queue_search_or_filters(search)
+
+	empty_counts = {bucket: 0 for bucket in QUEUE_BUCKETS}
+	stats, counts = dict(empty_counts), dict(empty_counts)
+	rows, total = [], 0
+	if company_filter is not None:
+		shortage = _open_shortage_draft_pick_lists()
+		for bucket in QUEUE_BUCKETS:
+			segment = _bucket_segment_filters(bucket, shortage)
+			if segment is None:
+				continue
+			stats[bucket] = _count_pick_lists(base + segment)
+			counts[bucket] = _count_pick_lists(filtered + segment, or_filters)
+
+		offset = (page - 1) * page_length
+		remaining = page_length
+		pick_lists = []
+		for segment, order_by in _SCOPE_SEGMENTS[scope]:
+			segment_filters = _segment_filters(segment, shortage)
+			if segment_filters is None:
+				continue
+			size = _count_pick_lists(filtered + segment_filters, or_filters)
+			total += size
+			if remaining <= 0 or offset >= size:
+				offset = max(offset - size, 0)
+				continue
+			chunk = frappe.get_list(
+				"Pick List",
+				filters=filtered + segment_filters,
+				or_filters=or_filters,
+				fields=_QUEUE_FIELDS,
+				order_by=f"{order_by}, name asc",
+				offset=offset,
+				limit=remaining,
+			)
+			pick_lists.extend(chunk)
+			remaining -= len(chunk)
+			offset = 0
+
+		page_shortage = _open_shortage_pick_lists([pl.name for pl in pick_lists])
+		for pl, entry in zip(pick_lists, _queue_entries(pick_lists)):
+			entry["bucket"] = _pick_list_bucket(pl, page_shortage)
+			rows.append(entry)
+
+	counts["activos"] = counts["pendientes"] + counts["en_alistamiento"] + counts["con_faltantes"]
+	roles = set(frappe.get_roles())
+	return {
+		"rows": rows,
+		"total": total,
+		"page": page,
+		"page_length": page_length,
+		"page_count": max(-(-total // page_length), 1),
+		"scope": scope,
+		"search": search,
+		"date_from": str(date_from) if date_from else None,
+		"date_to": str(date_to) if date_to else None,
+		"counts": counts,
+		"stats": stats,
+		"force_complete_without_stock": bodega_settings.state(),
+		"can_bulk_complete": bool(roles & set(BULK_COMPLETE_ROLES)),
+	}
+
+
+def _queue_entries(pick_lists):
+	"""Card payload for already permission-filtered Pick List rows -- shared
+	by get_queue() (everything) and get_queue_page() (one page only), so a
+	card always carries the same fields whichever endpoint built it. Batched:
+	a constant number of queries per call, never one per card."""
+	names = [pl.name for pl in pick_lists]
+
 	# Commit 25.20 -- customer_name (Customer's own display name, `customer`
 	# above is only the Customer ID) for the unified "Buscar por cliente o
 	# fecha..." search bar (Pedidos/Historial, bodega.js). `frappe.get_all`
@@ -324,7 +607,7 @@ def get_queue():
 			commercial_name_cache[sales_order] = root_commercial_name(sales_order)
 		return commercial_name_cache[sales_order]
 
-	buckets = {bucket: [] for bucket in QUEUE_BUCKETS}
+	entries = []
 	for pl in pick_lists:
 		sales_order = sales_order_by_pick_list.get(pl.name)
 		entry = {
@@ -352,11 +635,9 @@ def get_queue():
 			"sales_order": sales_order,
 			"commercial_name": _commercial_name(sales_order),
 		}
-		buckets[_pick_list_bucket(pl, shortage_pick_lists)].append(entry)
+		entries.append(entry)
+	return entries
 
-	# Global Bodega policy (fulfillment.bodega_settings), shown on every screen.
-	buckets["force_complete_without_stock"] = bodega_settings.state()
-	return buckets
 
 
 def _pick_list_bucket(pl, shortage_pick_lists):

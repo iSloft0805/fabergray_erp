@@ -12,7 +12,8 @@ frappe.pages["bodega"].on_page_load = function (wrapper) {
 	new fabergray_erp.Bodega(page);
 };
 
-// All server communication in this file goes through get_queue(), get_pick_list(),
+// All server communication in this file goes through get_queue_page() (one
+// page of the queue at a time -- BODEGA-OPT), get_pick_list(),
 // get_shortages(), get_inventory(), start_picking(), set_picked_qty(),
 // report_shortage() and finish_picking() -- nothing here queries Bin, Item,
 // Reporte de Faltante or Pick List directly, computes permissions, decides
@@ -43,20 +44,14 @@ fabergray_erp.Bodega = class Bodega {
 			section: "home",
 			view: "list",
 			return_section: "home",
-			queue: null, // get_queue() -- shared by home, orders and history sections
-			filter_bucket: null, // Inicio's own KPI-click filter (unchanged from before)
-			orders_filter: null, // Pedidos' own chip filter -- independent of Inicio's
-			orders_search: "", // Pedidos' own search box -- independent of Faltantes/Historial
-			orders_page: 1,
-			orders_filters_open: false, // Pedidos' own Filtros popover
+			// BODEGA-OPT: last get_queue_page() response (policy banner, the four
+			// card counts, nav badge) + each list's own filters/page/data.
+			queue: null,
+			lists: { home: Bodega.list_defaults("home"), orders: Bodega.list_defaults("orders"), history: Bodega.list_defaults("history") },
 			shortages: null, // get_shortages() -- fetched once, filtered client-side by chip
 			shortages_filter: null,
 			shortages_search: "", // Faltantes' own search box -- independent of Pedidos/Historial
 			shortages_page: 1,
-			history_search: "",
-			history_date_from: "",
-			history_date_to: "",
-			history_page: 1,
 			more_view: "menu", // "menu" | "inventory" | "profile" | "help"
 			inventory: null, // get_inventory() -- fetched once, filtered client-side by search
 			inventory_search: "",
@@ -98,17 +93,10 @@ fabergray_erp.Bodega = class Bodega {
 	// fallback without fighting over what should be on screen.
 	// -------------------------------------------------------------------
 	load_queue() {
-		this.set_shell_busy(true);
-		if (this.$body) {
-			if (this.state.section === "home") this.render_skeleton_queue();
-			else this.render_skeleton_list();
-		}
-		return this.call("get_queue")
-			.then((data) => {
-				this.state.queue = data;
-				this.render_body();
-			})
-			.finally(() => this.set_shell_busy(false));
+		// Refreshes the list on screen (or Inicio's when another section is
+		// active): every caller -- refresh button, policy toggle, back from a
+		// completed order -- gets fresh counts and the current page.
+		return this.load_list(this.is_list_section(this.state.section) ? this.state.section : "home");
 	}
 
 	load_shortages() {
@@ -245,12 +233,11 @@ fabergray_erp.Bodega = class Bodega {
 		this.state.pick_list = null;
 		this.state.detail = null;
 		if (section === "more") this.state.more_view = "menu";
-		// Pedidos' own Filtros popover is ephemeral UI, not a filter value --
-		// never leave it open when navigating to another section.
-		if (section !== "orders") this.state.orders_filters_open = false;
-
-		if ((section === "home" || section === "orders" || section === "history") && !this.state.queue) {
-			this.load_queue();
+		if (this.is_list_section(section)) {
+			// Always fresh (one page is cheap): show the last page at once, then
+			// refresh it in place.
+			if (this.state.lists[section].data) this.render_body();
+			this.load_list(section, { partial: true });
 			return;
 		}
 		if (section === "shortages" && !this.state.shortages) {
@@ -439,7 +426,7 @@ fabergray_erp.Bodega = class Bodega {
 	// lives on `this`, so it always reflects whatever is actually showing.
 	// -------------------------------------------------------------------
 	render_bottom_nav_html() {
-		const faltantes_count = ((this.state.queue || {}).con_faltantes || []).length;
+		const faltantes_count = this.stats().con_faltantes || 0;
 		const active = this.state.view === "detail" ? this.state.return_section : this.state.section;
 		const items = [
 			{ key: "home", icon_name: "house", label: __("Inicio") },
@@ -469,8 +456,10 @@ fabergray_erp.Bodega = class Bodega {
 	}
 
 	// -------------------------------------------------------------------
-	// Inicio -- unchanged dashboard: KPIs, "Pedidos de hoy", filters,
-	// access to alistamiento. Only the bottom nav below it is now real.
+	// Inicio -- "Pedidos por gestionar" (BODEGA-OPT): the four KPI cards
+	// (global counts; each one opens its state), the search/filter bar and
+	// one server-side page of operational orders -- see the lists block
+	// right below. Completed orders only on explicit request.
 	// -------------------------------------------------------------------
 	static bucket_meta() {
 		return {
@@ -481,17 +470,131 @@ fabergray_erp.Bodega = class Bodega {
 		};
 	}
 
-	render_home_html() {
-		const queue = this.state.queue || {};
-		const meta = Bodega.bucket_meta();
-		const order = ["con_faltantes", "en_alistamiento", "pendientes", "listos"];
+	// -------------------------------------------------------------------
+	// BODEGA-OPT -- server-side lists (Inicio "Pedidos por gestionar",
+	// Pedidos, Historial). Each list keeps its own filters/page in
+	// state.lists[key] and asks api.bodega.get_queue_page() for ONE page
+	// at a time: search, date range, state and pagination all run in the
+	// database (permissions and company included) -- the browser never
+	// receives the hundreds of orders get_queue() returns. A response that
+	// arrives after a newer request for the same list is ignored (seq).
+	// -------------------------------------------------------------------
+	static list_defaults(key) {
+		return {
+			scope: key === "history" ? "listos" : "activos",
+			search: "",
+			date_from: "",
+			date_to: "",
+			page: 1,
+			page_length: 20,
+			data: null,
+			loading: false,
+			seq: 0,
+		};
+	}
 
-		const kpi_html = order
+	static scope_options(key) {
+		if (key === "history") return [];
+		return [
+			{ value: "activos", label: __("Todos activos") },
+			{ value: "pendientes", label: __("Pendientes") },
+			{ value: "en_alistamiento", label: __("En alistamiento") },
+			{ value: "con_faltantes", label: __("Con faltantes") },
+			{ value: "listos", label: __("Listos (históricos)") },
+			{ value: "todos", label: __("Todos, incluidos históricos") },
+		];
+	}
+
+	is_list_section(section) {
+		return section === "home" || section === "orders" || section === "history";
+	}
+
+	list_args(key) {
+		const L = this.state.lists[key];
+		return {
+			scope: L.scope,
+			search: (L.search || "").trim(),
+			date_from: L.date_from || null,
+			date_to: L.date_to || null,
+			page: L.page,
+			page_length: L.page_length,
+		};
+	}
+
+	load_list(key, opts) {
+		const L = this.state.lists[key];
+		const seq = ++L.seq;
+		const on_screen = () => this.state.view === "list" && this.state.section === key;
+		L.loading = true;
+		this.set_shell_busy(true);
+		if (on_screen() && this.$body) {
+			if (!L.data) {
+				if (key === "home") this.render_skeleton_queue();
+				else this.render_skeleton_list();
+			} else {
+				this.toggle_list_loading(key, true);
+			}
+		}
+		return this.call("get_queue_page", this.list_args(key))
+			.then((data) => {
+				if (seq !== L.seq) return; // a newer request for this list already went out
+				L.data = data;
+				L.page = data.page;
+				this.state.queue = data; // policy banner, stats, nav badge
+				if (!on_screen()) return;
+				if (opts && opts.partial && this.$body.find(`.fg-q[data-list="${key}"]`).length) {
+					this.refresh_list_results(key);
+				} else {
+					this.render_body();
+				}
+			})
+			.catch(() => {
+				// frappe.call already showed the server message; keep the
+				// last good page on screen.
+			})
+			.finally(() => {
+				if (seq !== L.seq) return;
+				L.loading = false;
+				this.set_shell_busy(false);
+				this.toggle_list_loading(key, false);
+			});
+	}
+
+	toggle_list_loading(key, on) {
+		if (!this.$body) return;
+		this.$body.find(`.fg-q-results[data-list="${key}"]`).toggleClass("is-loading", !!on).attr("aria-busy", on ? "true" : "false");
+	}
+
+	refresh_list_results(key) {
+		const $q = this.$body.find(`.fg-q[data-list="${key}"]`);
+		$q.find(`.fg-q-results[data-list="${key}"]`).html(this.render_list_results_html(key));
+		if (key === "home") $q.find(".fg-kpis").replaceWith(this.render_kpis_html());
+		$q.find(".fg-q-scope").val(this.state.lists[key].scope);
+		$q.find(".fg-q-clear").prop("disabled", !this.list_has_filters(key));
+		this.$body.find(".fg-bottom-nav").replaceWith(this.render_bottom_nav_html());
+		this.bind_bottom_nav_events();
+	}
+
+	list_has_filters(key) {
+		const L = this.state.lists[key];
+		const default_scope = Bodega.list_defaults(key).scope;
+		return !!((L.search || "").trim() || L.date_from || L.date_to || L.scope !== default_scope);
+	}
+
+	stats() {
+		return (this.state.queue && this.state.queue.stats) || {};
+	}
+
+	render_kpis_html() {
+		const stats = this.stats();
+		const meta = Bodega.bucket_meta();
+		const scope = this.state.lists.home.scope;
+		const order = ["con_faltantes", "en_alistamiento", "pendientes", "listos"];
+		const cards = order
 			.map((bucket) => {
-				const count = (queue[bucket] || []).length;
-				const active = this.state.filter_bucket === bucket;
+				const count = stats[bucket] || 0;
 				return `
-					<button type="button" class="fg-kpi fg-kpi--${bucket} ${active ? "is-active" : ""}" data-bucket="${bucket}">
+					<button type="button" class="fg-kpi fg-kpi--${bucket} ${scope === bucket ? "is-active" : ""}" data-bucket="${bucket}" aria-pressed="${scope === bucket}">
 						<div class="fg-kpi-icon">${icon(meta[bucket].icon)}</div>
 						<div class="fg-kpi-number">${count}</div>
 						<div class="fg-kpi-label">${meta[bucket].label}</div>
@@ -500,99 +603,377 @@ fabergray_erp.Bodega = class Bodega {
 				`;
 			})
 			.join("");
+		return `<div class="fg-kpis">${cards}</div>`;
+	}
 
-		const buckets_to_show = this.state.filter_bucket ? [this.state.filter_bucket] : order;
-		let cards_html = "";
-		let any = false;
-		buckets_to_show.forEach((bucket) => {
-			(queue[bucket] || []).forEach((pl) => {
-				any = true;
-				cards_html += this.render_queue_card(pl, bucket);
-			});
-		});
-		if (!any) {
-			cards_html = `<div class="fg-empty">${__("No hay pedidos en este estado.")}</div>`;
+	render_list_toolbar_html(key) {
+		const L = this.state.lists[key];
+		const d = L.data || {};
+		const esc = frappe.utils.escape_html;
+		const scope_options = Bodega.scope_options(key);
+		const scope_select = scope_options.length
+			? `<label class="fg-q-field fg-q-field--scope">
+					<span class="fg-q-field-label">${__("Estado")}</span>
+					<select class="fg-q-scope" aria-label="${__("Estado")}">
+						${scope_options
+							.map((o) => `<option value="${o.value}" ${L.scope === o.value ? "selected" : ""}>${o.label}</option>`)
+							.join("")}
+					</select>
+			   </label>`
+			: "";
+		const bulk_btn =
+			key !== "history" && d.can_bulk_complete
+				? `<button type="button" class="fg-cm-open-btn">${icon("circle-check-big")} <span>${__(
+						"COMPLETAR PEDIDOS EN ALISTAMIENTO"
+				  )}</span></button>`
+				: "";
+		return `
+			<div class="fg-q-toolbar" role="search">
+				<div class="fg-orders-search-wrap fg-q-search-wrap">
+					${icon("search", "fg-orders-search-icon")}
+					<input type="search" class="fg-orders-search" data-list="${key}" placeholder="${__(
+						"Buscar por cliente, número de pedido o Pick List..."
+					)}" aria-label="${__("Buscar pedidos por cliente, número de pedido o Pick List")}" value="${esc(L.search || "")}" maxlength="100" autocomplete="off">
+					<button type="button" class="fg-bodega-search-clear ${L.search ? "is-visible" : ""}" title="${__("Limpiar búsqueda")}">${icon(
+						"x",
+						"fg-icon-sm"
+					)}</button>
+				</div>
+				<label class="fg-q-field fg-q-field--date">
+					<span class="fg-q-field-label">${icon("calendar", "fg-icon-sm")} ${__("Desde")}</span>
+					<input type="date" class="fg-q-date-from" aria-label="${__("Fecha desde")}" value="${esc(L.date_from || "")}">
+				</label>
+				<label class="fg-q-field fg-q-field--date">
+					<span class="fg-q-field-label">${icon("calendar", "fg-icon-sm")} ${__("Hasta")}</span>
+					<input type="date" class="fg-q-date-to" aria-label="${__("Fecha hasta")}" value="${esc(L.date_to || "")}">
+				</label>
+				${scope_select}
+				<button type="button" class="fg-q-clear" ${this.list_has_filters(key) ? "" : "disabled"}>${icon("x", "fg-icon-sm")} ${__(
+			"Limpiar filtros"
+		)}</button>
+				${bulk_btn}
+			</div>
+		`;
+	}
+
+	list_title(key) {
+		const L = this.state.lists[key];
+		const fmt = (v) => frappe.datetime.str_to_user(v);
+		let dates = "";
+		if (L.date_from && L.date_to) dates = __("del {0} al {1}", [fmt(L.date_from), fmt(L.date_to)]);
+		else if (L.date_from) dates = __("desde el {0}", [fmt(L.date_from)]);
+		else if (L.date_to) dates = __("hasta el {0}", [fmt(L.date_to)]);
+		if (key === "history") {
+			return {
+				title: dates ? __("Alistamientos finalizados {0}", [dates]) : __("Alistamientos finalizados"),
+				subtitle: __("Pedidos completados, más recientes primero"),
+			};
+		}
+		const subtitles = {
+			activos: __("Pendientes, en alistamiento y con faltantes · primero los faltantes y los más antiguos"),
+			pendientes: __("Pendientes de iniciar alistamiento · más antiguos primero"),
+			en_alistamiento: __("En alistamiento · más antiguos primero"),
+			con_faltantes: __("Con faltantes pendientes · más antiguos primero"),
+			listos: __("Pedidos completados (histórico) · más recientes primero"),
+			todos: __("Activos primero; luego los completados (histórico)"),
+		};
+		return {
+			title: dates ? __("Pedidos {0}", [dates]) : __("Pedidos por gestionar"),
+			subtitle: subtitles[L.scope] || "",
+		};
+	}
+
+	render_list_results_html(key) {
+		const L = this.state.lists[key];
+		const d = L.data || { rows: [], total: 0, counts: {}, page: 1, page_count: 1 };
+		const meta = Bodega.bucket_meta();
+		const heading = this.list_title(key);
+		const start = d.total ? (d.page - 1) * d.page_length + 1 : 0;
+		const end = d.total ? start + d.rows.length - 1 : 0;
+		const showing = d.total
+			? __("Mostrando {0} – {1} de {2} pedidos", [start, end, d.total])
+			: __("0 pedidos");
+
+		let chips = "";
+		if (key !== "history") {
+			const counts = d.counts || {};
+			const keys = ["activos", "pendientes", "en_alistamiento", "con_faltantes"];
+			if (L.scope === "listos" || L.scope === "todos") keys.push(L.scope);
+			chips = `<div class="fg-q-chips" role="tablist">${keys
+				.map((k) => {
+					const label =
+						k === "activos"
+							? __("Todos activos")
+							: k === "todos"
+							? __("Todos")
+							: meta[k]
+							? meta[k].label
+							: k;
+					const count = k === "todos" ? (counts.activos || 0) + (counts.listos || 0) : counts[k] || 0;
+					return `<button type="button" role="tab" class="fg-q-chip ${L.scope === k ? "is-active" : ""}" data-scope="${k}" aria-selected="${
+						L.scope === k
+					}">${label} (${count})</button>`;
+				})
+				.join("")}</div>`;
+		}
+
+		let rows_html;
+		if (d.rows.length) {
+			rows_html = d.rows
+				.map((pl) => {
+					if (key === "orders") return this.render_orders_card(pl, pl.bucket);
+					if (key === "history") return this.render_history_card(pl);
+					return this.render_qrow(pl);
+				})
+				.join("");
+		} else {
+			const filtered = this.list_has_filters(key);
+			let message;
+			if (key === "history") message = __("No hay alistamientos finalizados que coincidan.");
+			else if (filtered) message = __("No hay pedidos que coincidan.");
+			else message = __("No hay pedidos por gestionar. ¡Todo al día!");
+			rows_html = `<div class="fg-q-empty">${icon(key === "history" ? "clock" : "clipboard-list")}<div>${message}</div>${
+				filtered ? `<button type="button" class="fg-q-clear fg-q-clear--inline">${__("Limpiar filtros")}</button>` : ""
+			}</div>`;
 		}
 
 		return `
-			<div class="fg-kpis">${kpi_html}</div>
-			<div class="fg-section-head">
+			<div class="fg-q-head">
 				<div>
-					<div class="fg-section-title">${__("Pedidos de hoy")}</div>
-					<div class="fg-section-date">${format_today_es()}</div>
+					<h2 class="fg-section-title">${heading.title}</h2>
+					<div class="fg-section-date">${heading.subtitle}</div>
+				</div>
+				<div class="fg-q-showing" aria-live="polite">${showing}</div>
+			</div>
+			${chips}
+			<div class="fg-q-rows">${rows_html}</div>
+			${this.render_list_pagination_html(key, d)}
+			<div class="fg-q-spinner" aria-hidden="true"><span></span></div>
+		`;
+	}
+
+	render_qrow(pl) {
+		const bucket = pl.bucket;
+		const meta = Bodega.bucket_meta()[bucket];
+		const esc = frappe.utils.escape_html;
+		const pedido = pl.commercial_name || pl.sales_order || pl.name;
+		const customer = pl.customer_name || pl.customer || __("Sin cliente");
+		const buttons = {
+			pendientes: [__("INICIAR"), "fg-qrow-btn--primary"],
+			en_alistamiento: [__("CONTINUAR"), "fg-qrow-btn--warning"],
+			con_faltantes: [__("VER FALTANTES"), "fg-qrow-btn--danger"],
+			listos: [__("VER DETALLE"), "fg-qrow-btn--success"],
+		};
+		const [label, cls] = buttons[bucket] || buttons.listos;
+		const created = pl.creation ? frappe.datetime.str_to_user(pl.creation.slice(0, 10)) : "";
+		return `
+			<div class="fg-qrow fg-qrow--${bucket}" data-name="${esc(pl.name)}" data-bucket="${bucket}" role="button" tabindex="0">
+				<div class="fg-qrow-icon">${icon(meta.icon)}</div>
+				<div class="fg-qrow-main">
+					<div class="fg-qrow-id">${esc(pedido)}</div>
+					<div class="fg-qrow-customer">${esc(customer)}</div>
+				</div>
+				<div class="fg-qrow-meta">
+					<span>${icon("package", "fg-icon-sm")} ${pl.item_count} ${pl.item_count === 1 ? __("producto") : __("productos")}</span>
+					<span class="fg-qrow-sub">${esc(pl.name)}${created ? " · " + created : ""}</span>
+				</div>
+				<span class="fg-orders-badge fg-orders-badge--${bucket}">${meta.label}</span>
+				<button type="button" class="fg-qrow-btn ${cls}">${label}</button>
+			</div>
+		`;
+	}
+
+	render_list_pagination_html(key, d) {
+		const L = this.state.lists[key];
+		const page = d.page || 1;
+		const count = d.page_count || 1;
+		const pages = [];
+		const add = (p) => pages.push(p);
+		const visible = new Set([1, count, page - 1, page, page + 1]);
+		let last = 0;
+		for (let p = 1; p <= count; p++) {
+			if (!visible.has(p)) continue;
+			if (p - last > 1) add("…");
+			add(p);
+			last = p;
+		}
+		const buttons = pages
+			.map((p) =>
+				p === "…"
+					? `<span class="fg-q-page-gap">…</span>`
+					: `<button type="button" class="fg-q-page ${p === page ? "is-active" : ""}" data-page="${p}" ${
+							p === page ? 'aria-current="page"' : ""
+					  }>${p}</button>`
+			)
+			.join("");
+		return `
+			<div class="fg-q-pagination">
+				<label class="fg-q-page-length-wrap">${__("Pedidos por página")}:
+					<select class="fg-q-page-length">${[20, 50, 100]
+						.map((n) => `<option value="${n}" ${L.page_length === n ? "selected" : ""}>${n}</option>`)
+						.join("")}</select>
+				</label>
+				<div class="fg-q-pages" role="navigation" aria-label="${__("Paginación")}">
+					<button type="button" class="fg-q-page fg-q-page--prev" data-page="${page - 1}" ${page <= 1 ? "disabled" : ""} aria-label="${__(
+			"Anterior"
+		)}">${icon("chevron-left")}</button>
+					${buttons}
+					<button type="button" class="fg-q-page fg-q-page--next" data-page="${page + 1}" ${
+			page >= count ? "disabled" : ""
+		} aria-label="${__("Siguiente")}">${icon("chevron-right")}</button>
 				</div>
 			</div>
-			<div class="fg-cards">${cards_html}</div>
 		`;
+	}
+
+	render_list_section_html(key) {
+		const head = {
+			orders: `
+				<div class="fg-orders-head">
+					<div class="fg-orders-icon">${icon("clipboard-list")}</div>
+					<div>
+						<div class="fg-orders-title">${__("Pedidos")}</div>
+						<div class="fg-orders-subtitle">${__("Gestiona y da seguimiento a todos los pedidos")}</div>
+					</div>
+				</div>`,
+			history: `
+				<div class="fg-history-head">
+					<div class="fg-history-icon">${icon("clock")}</div>
+					<div>
+						<div class="fg-history-title">${__("Historial")}</div>
+						<div class="fg-history-subtitle">${__("Alistamientos ya finalizados")}</div>
+					</div>
+				</div>`,
+		};
+		const L = this.state.lists[key];
+		return `
+			<div class="fg-q fg-q--${key}" data-list="${key}">
+				${key === "home" ? this.render_kpis_html() : head[key]}
+				${this.render_list_toolbar_html(key)}
+				<div class="fg-q-results ${L.loading ? "is-loading" : ""}" data-list="${key}" aria-busy="${L.loading ? "true" : "false"}">
+					${this.render_list_results_html(key)}
+				</div>
+			</div>
+		`;
+	}
+
+	render_home_html() {
+		return this.render_list_section_html("home");
+	}
+
+	render_orders_html() {
+		return this.render_list_section_html("orders");
+	}
+
+	render_history_html() {
+		return this.render_list_section_html("history");
 	}
 
 	bind_home_events() {
-		this.$body.find(".fg-kpi").on("click", (e) => {
-			const bucket = $(e.currentTarget).data("bucket");
-			this.state.filter_bucket = this.state.filter_bucket === bucket ? null : bucket;
+		this.bind_list_events("home");
+	}
+
+	bind_orders_events() {
+		this.bind_list_events("orders");
+	}
+
+	bind_history_events() {
+		this.bind_list_events("history");
+	}
+
+	bind_list_events(key) {
+		const L = this.state.lists[key];
+		const $q = this.$body.find(`.fg-q[data-list="${key}"]`);
+		const reload = () => {
+			L.page = 1;
+			this.load_list(key, { partial: true });
+		};
+		this._search_timers = this._search_timers || {};
+
+		$q.find(".fg-orders-search").on("input", (e) => {
+			L.search = $(e.currentTarget).val();
+			$q.find(".fg-bodega-search-clear").toggleClass("is-visible", !!L.search.trim());
+			$q.find(".fg-q-clear").prop("disabled", !this.list_has_filters(key));
+			clearTimeout(this._search_timers[key]);
+			this._search_timers[key] = setTimeout(reload, 350); // debounce
+		});
+		$q.find(".fg-orders-search").on("keydown", (e) => {
+			if (e.key === "Enter") {
+				clearTimeout(this._search_timers[key]);
+				reload();
+			}
+		});
+		$q.find(".fg-bodega-search-clear").on("click", () => {
+			L.search = "";
+			$q.find(".fg-orders-search").val("");
+			$q.find(".fg-bodega-search-clear").removeClass("is-visible");
+			clearTimeout(this._search_timers[key]);
+			reload();
+		});
+		const on_date = (field) => (e) => {
+			const value = $(e.currentTarget).val() || "";
+			const other = field === "date_from" ? L.date_to : L.date_from;
+			const from = field === "date_from" ? value : other;
+			const to = field === "date_from" ? other : value;
+			if (from && to && from > to) {
+				frappe.show_alert({ message: __("La fecha «Desde» no puede ser posterior a «Hasta»."), indicator: "orange" }, 4);
+				$(e.currentTarget).val(L[field] || "");
+				return;
+			}
+			L[field] = value;
+			reload();
+		};
+		$q.find(".fg-q-date-from").on("change", on_date("date_from"));
+		$q.find(".fg-q-date-to").on("change", on_date("date_to"));
+		$q.find(".fg-q-scope").on("change", (e) => {
+			L.scope = $(e.currentTarget).val();
+			reload();
+		});
+		$q.on("click", ".fg-q-clear", () => {
+			const fresh = Bodega.list_defaults(key);
+			Object.assign(L, { scope: fresh.scope, search: "", date_from: "", date_to: "", page: 1 });
+			clearTimeout(this._search_timers[key]);
 			this.render_body();
+			this.load_list(key, { partial: true });
 		});
-
-		this.$body.find(".fg-order-card").on("click", (e) => {
-			const $card = $(e.currentTarget);
-			this.open_pick_list_from("home", $card.data("name"), $card.data("bucket"));
+		$q.on("click", ".fg-kpi", (e) => {
+			const bucket = $(e.currentTarget).data("bucket");
+			L.scope = L.scope === bucket ? "activos" : bucket;
+			reload();
 		});
+		$q.on("click", ".fg-q-chip", (e) => {
+			L.scope = $(e.currentTarget).data("scope");
+			reload();
+		});
+		$q.on("click", ".fg-q-page", (e) => {
+			const page = parseInt($(e.currentTarget).data("page"), 10);
+			if (!page || page < 1 || $(e.currentTarget).prop("disabled")) return;
+			L.page = page;
+			this.load_list(key, { partial: true }).then(() => {
+				const top = $q.find(".fg-q-results").offset();
+				if (top && window.scrollY > top.top) window.scrollTo({ top: top.top - 80, behavior: "smooth" });
+			});
+		});
+		$q.on("change", ".fg-q-page-length", (e) => {
+			L.page_length = parseInt($(e.currentTarget).val(), 10) || 20;
+			reload();
+		});
+		const open = ($row) => this.open_pick_list_from(key, $row.data("name"), $row.data("bucket") || "listos");
+		$q.on("click", ".fg-qrow, .fg-orders-card, .fg-history-card", (e) => open($(e.currentTarget)));
+		$q.on("keydown", ".fg-qrow", (e) => {
+			if (e.key === "Enter" || e.key === " ") {
+				e.preventDefault();
+				open($(e.currentTarget));
+			}
+		});
+		$q.find(".fg-cm-open-btn").on("click", () => this.open_bulk_complete());
 	}
 
-	// Shared by Inicio and Pedidos -- same card, same click target.
-	// PEDIDO-N is now the resolved commercial name (root_commercial_name(),
-	// same helper Ventas uses, see fabergray_erp/sales_order_naming.py) when
-	// a Sales Order can be derived, falling back to the raw Pick List name
-	// exactly like before when it can't.
-	render_queue_card(pl, bucket) {
-		const meta = Bodega.bucket_meta()[bucket];
-		const pedido_label = pl.commercial_name || pl.sales_order || pl.name;
-		const customer = pl.customer ? frappe.utils.escape_html(pl.customer) : __("Sin cliente");
-		const started_line =
-			bucket !== "pendientes" && pl.fg_started_by
-				? `<div class="fg-order-meta">${icon("user", "fg-icon-sm")} ${__("Iniciado por")} ${frappe.utils.escape_html(
-						pl.fg_started_by
-				  )}</div>`
-				: "";
-
-		let button_label = __("VER DETALLE");
-		let button_class = "fg-btn--outline-success";
-		if (bucket === "pendientes") {
-			button_label = __("INICIAR ALISTAMIENTO");
-			button_class = "fg-btn--solid-primary";
-		} else if (bucket === "en_alistamiento") {
-			button_label = __("CONTINUAR");
-			button_class = "fg-btn--outline-warning";
-		} else if (bucket === "con_faltantes") {
-			button_label = __("VER FALTANTES");
-			button_class = "fg-btn--outline-danger";
-		}
-
-		return `
-			<div class="fg-order-card fg-order-card--${bucket} fg-kpi--${bucket}" data-name="${frappe.utils.escape_html(
-			pl.name
-		)}" data-bucket="${bucket}">
-				<div class="fg-order-main">
-					<div class="fg-order-icon">${icon(meta.icon)}</div>
-					<div>
-						<div class="fg-order-id">${__("PEDIDO")} #${frappe.utils.escape_html(pedido_label)}</div>
-						<div class="fg-order-customer">${customer}</div>
-					</div>
-				</div>
-				<div class="fg-order-info">
-					<div class="fg-order-meta">${icon("package", "fg-icon-sm")} ${pl.item_count} ${
-			pl.item_count === 1 ? __("producto") : __("productos")
-		}</div>
-					${started_line}
-				</div>
-				<div class="fg-progress-block">
-					<span class="fg-badge fg-badge--${bucket}">${meta.label}</span>
-					${queue_progress_markup(bucket)}
-				</div>
-				<button type="button" class="fg-btn ${button_class} fg-order-card-btn">${button_label}</button>
-			</div>
-		`;
+	open_bulk_complete() {
+		if (this.bulk && this.bulk.is_open()) return;
+		this.bulk = new fabergray_erp.BodegaCompletadoMasivo(this);
 	}
+
 
 	open_pick_list(pick_list, bucket) {
 		if (bucket === "pendientes") {
@@ -619,130 +1000,6 @@ fabergray_erp.Bodega = class Bodega {
 	// Inicio, Faltantes or Historial, and vice versa. Only get_queue() is
 	// shared as a data source (already the case before this redesign).
 	// -------------------------------------------------------------------
-	get_filtered_orders() {
-		const queue = this.state.queue || {};
-		const filter_order = ["pendientes", "en_alistamiento", "con_faltantes", "listos"];
-		const active_filter = this.state.orders_filter || "todos";
-		const buckets_to_show = active_filter === "todos" ? filter_order : [active_filter];
-
-		let items = [];
-		buckets_to_show.forEach((bucket) => {
-			(queue[bucket] || []).forEach((pl) => items.push({ pl, bucket }));
-		});
-
-		// Commit 25.20 -- the shared matcher (fg_search.js), now also
-		// matching customer_name (the real display name, get_queue() as of
-		// this commit) and creation (the "fecha operativa" this doctype
-		// actually has, see api/bodega.py's own comment) -- `customer`/
-		// `sales_order`/`name`/`commercial_name` all still searched exactly
-		// as before, nothing removed.
-		const search = this.state.orders_search || "";
-		if (search) {
-			items = items.filter(({ pl }) =>
-				fabergray_erp.search.matches_operational_search(pl, search, {
-					text_fields: ["commercial_name", "sales_order", "name", "customer_name", "customer"],
-					date_fields: ["creation"],
-				})
-			);
-		}
-		return items;
-	}
-
-	render_orders_html() {
-		const queue = this.state.queue || {};
-		const meta = Bodega.bucket_meta();
-		const filter_order = ["pendientes", "en_alistamiento", "con_faltantes", "listos"];
-		const active_filter = this.state.orders_filter || "todos";
-
-		const chip_html = ["todos", ...filter_order]
-			.map((key) => {
-				const label = key === "todos" ? __("Todos") : meta[key].label;
-				const icon_name = key === "todos" ? "layout-grid" : meta[key].icon;
-				const count =
-					key === "todos"
-						? filter_order.reduce((sum, b) => sum + (queue[b] || []).length, 0)
-						: (queue[key] || []).length;
-				return `<button type="button" class="fg-orders-chip ${
-					active_filter === key ? "is-active" : ""
-				}" data-filter="${key}">${icon(icon_name, "fg-icon-sm")} ${label} (${count})</button>`;
-			})
-			.join("");
-
-		const filtered = this.get_filtered_orders();
-		const paged = paginate(filtered, this.state.orders_page, PAGE_SIZE);
-		this.state.orders_page = paged.page;
-
-		const cards_html = paged.page_items.length
-			? paged.page_items.map(({ pl, bucket }) => this.render_orders_card(pl, bucket)).join("")
-			: `<div class="fg-orders-empty">${__("No hay pedidos que coincidan.")}</div>`;
-
-		return `
-			<div class="fg-orders-head">
-				<div class="fg-orders-icon">${icon("clipboard-list")}</div>
-				<div>
-					<div class="fg-orders-title">${__("Pedidos")}</div>
-					<div class="fg-orders-subtitle">${__("Gestiona y da seguimiento a todos los pedidos")}</div>
-				</div>
-			</div>
-			<div class="fg-orders-toolbar">
-				<div class="fg-orders-search-wrap">
-					${icon("search", "fg-orders-search-icon")}
-					<input type="text" class="fg-orders-search" placeholder="${__(
-						"Buscar por pedido, cliente o fecha..."
-					)}" value="${frappe.utils.escape_html(this.state.orders_search || "")}">
-					<button type="button" class="fg-bodega-search-clear ${
-						this.state.orders_search ? "is-visible" : ""
-					}" title="${__("Limpiar")}">${icon("x", "fg-icon-sm")}</button>
-				</div>
-				<div class="fg-orders-filters">
-					<button type="button" class="fg-orders-filters-btn ${
-						this.state.orders_filters_open ? "is-active" : ""
-					}">${icon("filter")} ${__("Filtros")}</button>
-					${this.state.orders_filters_open ? this.render_orders_filters_popover_html(active_filter) : ""}
-				</div>
-			</div>
-			<div class="fg-orders-tabs">${chip_html}</div>
-			<div class="fg-orders-cards">${cards_html}</div>
-			<div class="fg-orders-pagination">${this.render_orders_pagination_html(
-				paged.total,
-				paged.page,
-				paged.page_count
-			)}</div>
-		`;
-	}
-
-	render_orders_filters_popover_html(active_filter) {
-		const meta = Bodega.bucket_meta();
-		const filter_order = ["pendientes", "en_alistamiento", "con_faltantes", "listos"];
-		const options = ["todos", ...filter_order]
-			.map((key) => {
-				const label = key === "todos" ? __("Todos") : meta[key].label;
-				return `<button type="button" class="fg-orders-filters-popover-item ${
-					active_filter === key ? "is-active" : ""
-				}" data-filter="${key}">${label}</button>`;
-			})
-			.join("");
-		return `<div class="fg-orders-filters-popover">${options}</div>`;
-	}
-
-	render_orders_pagination_html(total, page, page_count) {
-		if (!total) return "";
-		const start = (page - 1) * PAGE_SIZE + 1;
-		const end = Math.min(page * PAGE_SIZE, total);
-		return `
-			<div class="fg-orders-pagination-info">${__("Mostrando {0} a {1} de {2} pedidos", [start, end, total])}</div>
-			<div class="fg-orders-pagination-controls">
-				<button type="button" class="fg-orders-pagination-btn fg-orders-pagination-prev" ${
-					page <= 1 ? "disabled" : ""
-				}>${icon("chevron-left")}</button>
-				<span class="fg-orders-pagination-page">${page}</span>
-				<button type="button" class="fg-orders-pagination-btn fg-orders-pagination-next" ${
-					page >= page_count ? "disabled" : ""
-				}>${icon("chevron-right")}</button>
-			</div>
-		`;
-	}
-
 	// Pedidos' own card markup -- deliberately not render_queue_card(). Same
 	// underlying Pick List fields, same click target (open_pick_list_from),
 	// but its own fg-orders-card-* classes so nothing here can ever change
@@ -798,77 +1055,6 @@ fabergray_erp.Bodega = class Bodega {
 		)}</button>
 			</div>
 		`;
-	}
-
-	bind_orders_events() {
-		// Search re-renders only the cards + pagination containers (via
-		// .html() on the stable wrappers below), never the search input
-		// itself -- otherwise the input would lose focus on every keystroke.
-		const rerender = () => {
-			const filtered = this.get_filtered_orders();
-			const paged = paginate(filtered, this.state.orders_page, PAGE_SIZE);
-			this.state.orders_page = paged.page;
-			const cards_html = paged.page_items.length
-				? paged.page_items.map(({ pl, bucket }) => this.render_orders_card(pl, bucket)).join("")
-				: `<div class="fg-orders-empty">${__("No hay pedidos que coincidan.")}</div>`;
-			this.$body.find(".fg-orders-cards").html(cards_html);
-			this.$body
-				.find(".fg-orders-pagination")
-				.html(this.render_orders_pagination_html(paged.total, paged.page, paged.page_count));
-		};
-
-		this.$body.find(".fg-orders-search").on("input", (e) => {
-			this.state.orders_search = $(e.currentTarget).val();
-			this.state.orders_page = 1;
-			this.$body
-				.find(".fg-orders-search-wrap .fg-bodega-search-clear")
-				.toggleClass("is-visible", !!this.state.orders_search.trim());
-			rerender();
-		});
-
-		// Commit 25.20, section 10 -- clears the search text and re-renders
-		// the SAME already-active filter chip (orders_filter untouched),
-		// never resets it to "todos".
-		this.$body.find(".fg-orders-search-wrap .fg-bodega-search-clear").on("click", () => {
-			this.state.orders_search = "";
-			this.$body.find(".fg-orders-search").val("");
-			this.$body.find(".fg-orders-search-wrap .fg-bodega-search-clear").removeClass("is-visible");
-			this.state.orders_page = 1;
-			rerender();
-		});
-
-		this.$body.find(".fg-orders-chip").on("click", (e) => {
-			this.state.orders_filter = $(e.currentTarget).data("filter");
-			this.state.orders_page = 1;
-			this.render_body();
-		});
-
-		this.$body.find(".fg-orders-filters-btn").on("click", () => {
-			this.state.orders_filters_open = !this.state.orders_filters_open;
-			this.render_body();
-		});
-
-		this.$body.find(".fg-orders-filters-popover-item").on("click", (e) => {
-			this.state.orders_filter = $(e.currentTarget).data("filter");
-			this.state.orders_filters_open = false;
-			this.state.orders_page = 1;
-			this.render_body();
-		});
-
-		// Delegated on the stable containers -- survives rerender()'s .html()
-		// swaps above without needing to be re-bound on every keystroke.
-		this.$body.find(".fg-orders-cards").on("click", ".fg-orders-card", (e) => {
-			const $card = $(e.currentTarget);
-			this.open_pick_list_from("orders", $card.data("name"), $card.data("bucket"));
-		});
-		this.$body.find(".fg-orders-pagination").on("click", ".fg-orders-pagination-prev", () => {
-			this.state.orders_page = Math.max(this.state.orders_page - 1, 1);
-			rerender();
-		});
-		this.$body.find(".fg-orders-pagination").on("click", ".fg-orders-pagination-next", () => {
-			this.state.orders_page = this.state.orders_page + 1;
-			rerender();
-		});
 	}
 
 	// -------------------------------------------------------------------
@@ -1105,101 +1291,6 @@ fabergray_erp.Bodega = class Bodega {
 	// get_queue()["listos"], same as before. modified is still never shown
 	// as a completion timestamp -- Pick List has no reliable "finished at"
 	// field (see original note this replaces, same reasoning holds).
-	get_filtered_history() {
-		const rows = ((this.state.queue || {}).listos || []).slice();
-		const search = this.state.history_search || "";
-		const from = this.state.history_date_from;
-		const to = this.state.history_date_to;
-
-		return rows.filter((pl) => {
-			// Commit 25.20 -- same shared matcher as Pedidos above, now also
-			// matching customer_name and creation/fg_started_on as dates --
-			// the separate from/to range pickers right below are untouched,
-			// purely additive to a free-text query typed in this same box.
-			if (
-				search &&
-				!fabergray_erp.search.matches_operational_search(pl, search, {
-					text_fields: ["commercial_name", "sales_order", "name", "customer_name", "customer"],
-					date_fields: ["creation", "fg_started_on"],
-				})
-			) {
-				return false;
-			}
-			if (from || to) {
-				if (!pl.fg_started_on) return false;
-				const started_date = pl.fg_started_on.slice(0, 10);
-				if (from && started_date < from) return false;
-				if (to && started_date > to) return false;
-			}
-			return true;
-		});
-	}
-
-	render_history_html() {
-		const filtered = this.get_filtered_history();
-		const paged = paginate(filtered, this.state.history_page, PAGE_SIZE);
-		this.state.history_page = paged.page;
-
-		const cards_html = paged.page_items.length
-			? paged.page_items.map((pl) => this.render_history_card(pl)).join("")
-			: `<div class="fg-history-empty">${__("No hay alistamientos finalizados que coincidan.")}</div>`;
-
-		return `
-			<div class="fg-history-head">
-				<div class="fg-history-icon">${icon("clock")}</div>
-				<div>
-					<div class="fg-history-title">${__("Historial")}</div>
-					<div class="fg-history-subtitle">${__("Alistamientos ya finalizados")}</div>
-				</div>
-			</div>
-			<div class="fg-history-toolbar">
-				<div class="fg-history-search-wrap">
-					${icon("search", "fg-history-search-icon")}
-					<input type="text" class="fg-history-search" placeholder="${__(
-						"Buscar por pedido, cliente o fecha..."
-					)}" value="${frappe.utils.escape_html(this.state.history_search || "")}">
-					<button type="button" class="fg-bodega-search-clear ${
-						this.state.history_search ? "is-visible" : ""
-					}" title="${__("Limpiar")}">${icon("x", "fg-icon-sm")}</button>
-				</div>
-				<div class="fg-history-date-range">
-					${icon("calendar", "fg-history-date-icon")}
-					<input type="date" class="fg-history-date-from" value="${this.state.history_date_from || ""}">
-					<span class="fg-history-date-sep">–</span>
-					<input type="date" class="fg-history-date-to" value="${this.state.history_date_to || ""}">
-				</div>
-			</div>
-			<div class="fg-history-cards">${cards_html}</div>
-			<div class="fg-history-pagination">${this.render_history_pagination_html(
-				paged.total,
-				paged.page,
-				paged.page_count
-			)}</div>
-		`;
-	}
-
-	render_history_pagination_html(total, page, page_count) {
-		if (!total) return "";
-		const start = (page - 1) * PAGE_SIZE + 1;
-		const end = Math.min(page * PAGE_SIZE, total);
-		return `
-			<div class="fg-history-pagination-info">${__("Mostrando {0} a {1} de {2} alistamientos", [
-			start,
-			end,
-			total,
-		])}</div>
-			<div class="fg-history-pagination-controls">
-				<button type="button" class="fg-history-pagination-btn fg-history-pagination-prev" ${
-					page <= 1 ? "disabled" : ""
-				}>${icon("chevron-left")}</button>
-				<span class="fg-history-pagination-page">${page}</span>
-				<button type="button" class="fg-history-pagination-btn fg-history-pagination-next" ${
-					page >= page_count ? "disabled" : ""
-				}>${icon("chevron-right")}</button>
-			</div>
-		`;
-	}
-
 	render_history_card(pl) {
 		const pedido_label = pl.commercial_name || pl.sales_order || pl.name;
 		const customer = pl.customer ? frappe.utils.escape_html(pl.customer) : __("Sin cliente");
@@ -1239,64 +1330,6 @@ fabergray_erp.Bodega = class Bodega {
 		)}</button>
 			</div>
 		`;
-	}
-
-	bind_history_events() {
-		const rerender = () => {
-			const filtered = this.get_filtered_history();
-			const paged = paginate(filtered, this.state.history_page, PAGE_SIZE);
-			this.state.history_page = paged.page;
-			const cards_html = paged.page_items.length
-				? paged.page_items.map((pl) => this.render_history_card(pl)).join("")
-				: `<div class="fg-history-empty">${__("No hay alistamientos finalizados que coincidan.")}</div>`;
-			this.$body.find(".fg-history-cards").html(cards_html);
-			this.$body
-				.find(".fg-history-pagination")
-				.html(this.render_history_pagination_html(paged.total, paged.page, paged.page_count));
-		};
-
-		this.$body.find(".fg-history-search").on("input", (e) => {
-			this.state.history_search = $(e.currentTarget).val();
-			this.state.history_page = 1;
-			this.$body
-				.find(".fg-history-search-wrap .fg-bodega-search-clear")
-				.toggleClass("is-visible", !!this.state.history_search.trim());
-			rerender();
-		});
-
-		// Commit 25.20, section 10 -- clears the search text only; the
-		// history_date_from/history_date_to range pickers are a SEPARATE,
-		// still-active filter this button must never touch.
-		this.$body.find(".fg-history-search-wrap .fg-bodega-search-clear").on("click", () => {
-			this.state.history_search = "";
-			this.$body.find(".fg-history-search").val("");
-			this.$body.find(".fg-history-search-wrap .fg-bodega-search-clear").removeClass("is-visible");
-			this.state.history_page = 1;
-			rerender();
-		});
-		this.$body.find(".fg-history-date-from").on("change", (e) => {
-			this.state.history_date_from = $(e.currentTarget).val();
-			this.state.history_page = 1;
-			rerender();
-		});
-		this.$body.find(".fg-history-date-to").on("change", (e) => {
-			this.state.history_date_to = $(e.currentTarget).val();
-			this.state.history_page = 1;
-			rerender();
-		});
-		// Delegated on the stable containers -- survives rerender()'s .html()
-		// swaps above without needing to be re-bound on every keystroke.
-		this.$body.find(".fg-history-cards").on("click", ".fg-history-card", (e) => {
-			this.open_pick_list_from("history", $(e.currentTarget).data("name"), "listos");
-		});
-		this.$body.find(".fg-history-pagination").on("click", ".fg-history-pagination-prev", () => {
-			this.state.history_page = Math.max(this.state.history_page - 1, 1);
-			rerender();
-		});
-		this.$body.find(".fg-history-pagination").on("click", ".fg-history-pagination-next", () => {
-			this.state.history_page = this.state.history_page + 1;
-			rerender();
-		});
 	}
 
 	// -------------------------------------------------------------------
@@ -2080,30 +2113,6 @@ function orders_progress_markup(bucket) {
 	`;
 }
 
-function queue_progress_markup(bucket) {
-	if (bucket === "pendientes") {
-		return `
-			<div class="fg-progress-label-row"><span>${__("Progreso")}</span><span class="fg-progress-pct">0%</span></div>
-			<div class="fg-progress-track"><div class="fg-progress-fill" style="--fg-progress-width:0%"></div></div>
-		`;
-	}
-	if (bucket === "listos") {
-		return `
-			<div class="fg-progress-label-row"><span>${__("Progreso")}</span><span class="fg-progress-pct">100%</span></div>
-			<div class="fg-progress-track"><div class="fg-progress-fill" style="--fg-progress-width:100%"></div></div>
-		`;
-	}
-	// en_alistamiento / con_faltantes: get_queue() does not return per-order
-	// qty_alistada/qty_solicitada, so no numeric percentage is invented here --
-	// only an indeterminate bar + status label. The exact % is shown in the
-	// detail view, where get_pick_list() provides real per-line quantities.
-	const label = bucket === "con_faltantes" ? __("Con faltantes") : __("En progreso");
-	return `
-		<div class="fg-progress-label-row"><span>${__("Progreso")}</span><span class="fg-progress-pct">${label}</span></div>
-		<div class="fg-progress-track"><div class="fg-progress-fill fg-progress-fill--indeterminate"></div></div>
-	`;
-}
-
 function flt(v) {
 	return frappe.utils.flt ? frappe.utils.flt(v) : parseFloat(v) || 0;
 }
@@ -2153,4 +2162,756 @@ function render_assignments_html(row) {
 		<summary>${__("Ver asignaciones internas ({0})", [parts.length])}</summary>
 		<ul>${items}</ul>
 	</details>`;
+}
+
+// ---------------------------------------------------------------------------
+// BODEGA-OPT -- "COMPLETAR PEDIDOS EN ALISTAMIENTO" (Jefe de Bodega / System
+// Manager). Only renders what fabergray_erp.api.completado_masivo returns:
+// eligibility, exclusion reasons, the quantities that will be recorded and
+// every rule live on the server, which revalidates each order again under
+// lock. Steps: select -> review (exact lines and quantities) -> progress /
+// results; plus the execution history.
+// ---------------------------------------------------------------------------
+fabergray_erp.BodegaCompletadoMasivo = class BodegaCompletadoMasivo {
+	constructor(bodega) {
+		this.bodega = bodega;
+		this.prefix = "fabergray_erp.api.completado_masivo.";
+		this.state = {
+			view: "select", // select | review | progress | history
+			filters: { date_from: "", date_to: "", search: "" },
+			tab: "eligible",
+			page: 1,
+			page_length: 50,
+			preview: null,
+			loading: false,
+			select_all: false,
+			selected: new Set(),
+			excluded: new Set(),
+			expanded: new Set(),
+			confirmed: false,
+			submitting: false,
+			review_rows: null,
+			request_id: null,
+			batch: null,
+			status: null,
+			result_filter: "",
+			status_page: 1,
+			history: null,
+			history_page: 1,
+		};
+		this.rows_by_name = new Map();
+		this.seq = 0;
+		this.render_shell();
+		this.load_preview(true);
+	}
+
+	is_open() {
+		return !!(this.$overlay && this.$overlay.closest("body").length);
+	}
+
+	call(method, args, type) {
+		return new Promise((resolve, reject) => {
+			frappe.call({
+				method: this.prefix + method,
+				args: args || {},
+				type: type || "GET",
+				callback: (r) => resolve(r.message),
+				error: (r) => reject(r),
+			});
+		});
+	}
+
+	// -- shell -------------------------------------------------------------------
+	render_shell() {
+		this.$overlay = $(`
+			<div class="fg-cm-overlay" role="dialog" aria-modal="true" aria-labelledby="fg-cm-title">
+				<div class="fg-cm-modal">
+					<div class="fg-cm-header">
+						<div>
+							<h2 id="fg-cm-title" class="fg-cm-title">${__("Completar pedidos en alistamiento")}</h2>
+							<div class="fg-cm-subtitle">${__("Selecciona los pedidos cuyo alistamiento físico ya está completo.")}</div>
+						</div>
+						<button type="button" class="fg-cm-close" aria-label="${__("Cerrar")}">${icon("x")}</button>
+					</div>
+					<div class="fg-cm-body"></div>
+				</div>
+			</div>
+		`).appendTo(this.bodega.$app);
+		this.$body = this.$overlay.find(".fg-cm-body");
+		this.$overlay.on("click", ".fg-cm-close", () => this.close());
+		this.$overlay.on("mousedown", (e) => {
+			if (e.target === this.$overlay[0]) this.close();
+		});
+		this._on_key = (e) => {
+			if (e.key === "Escape") this.close();
+		};
+		$(document).on("keydown", this._on_key);
+		$("body").addClass("fg-cm-open");
+	}
+
+	close() {
+		if (this.state.submitting) return;
+		clearTimeout(this.poll_timer);
+		clearTimeout(this.search_timer);
+		$(document).off("keydown", this._on_key);
+		$("body").removeClass("fg-cm-open");
+		this.$overlay.remove();
+		this.bodega.load_queue();
+	}
+
+	render() {
+		const views = {
+			select: () => this.render_select_html(),
+			review: () => this.render_review_html(),
+			progress: () => this.render_progress_html(),
+			history: () => this.render_history_html(),
+		};
+		this.$body.html(views[this.state.view]());
+		this.bind();
+	}
+
+	// -- data --------------------------------------------------------------------
+	preview_args(extra) {
+		const f = this.state.filters;
+		return Object.assign(
+			{
+				date_from: f.date_from || null,
+				date_to: f.date_to || null,
+				search: (f.search || "").trim(),
+				view: this.state.tab,
+				page: this.state.page,
+				page_length: this.state.page_length,
+			},
+			extra || {}
+		);
+	}
+
+	load_preview(refresh, opts) {
+		const seq = ++this.seq;
+		this.state.loading = true;
+		if (!this.state.preview) this.render_loading();
+		else this.$body.find(".fg-cm-table-wrap").addClass("is-loading");
+		return this.call("get_preview", this.preview_args({ refresh: refresh ? 1 : 0 }))
+			.then((data) => {
+				if (seq !== this.seq) return;
+				this.state.loading = false;
+				this.state.preview = data;
+				data.rows.forEach((r) => this.rows_by_name.set(r.pick_list, r));
+				// Never keep a selection the server no longer calls eligible.
+				const eligible = new Set(data.eligible_names);
+				this.state.selected.forEach((n) => eligible.has(n) || this.state.selected.delete(n));
+				this.state.excluded.forEach((n) => eligible.has(n) || this.state.excluded.delete(n));
+				if (opts && opts.resume_active && data.active_batch) {
+					this.show_batch(data.active_batch.name);
+					return;
+				}
+				if (this.state.view === "select") this.render();
+			})
+			.catch(() => {
+				if (seq === this.seq && !this.state.preview) this.render_error();
+			})
+			.finally(() => {
+				if (seq === this.seq) this.state.loading = false;
+			});
+	}
+
+	render_loading() {
+		this.$body.html(`<div class="fg-cm-loading"><span class="fg-cm-spin"></span>${__("Revisando pedidos en alistamiento…")}</div>`);
+	}
+
+	render_error() {
+		this.$body.html(`<div class="fg-cm-empty">${__("No fue posible cargar los pedidos. Intenta de nuevo.")}
+			<button type="button" class="fg-cm-btn fg-cm-retry">${__("Reintentar")}</button></div>`);
+		this.$body.find(".fg-cm-retry").on("click", () => this.load_preview(true));
+	}
+
+	selected_count() {
+		const p = this.state.preview;
+		if (!p) return 0;
+		if (this.state.select_all) return p.eligible_names.length - this.state.excluded.size;
+		return this.state.selected.size;
+	}
+
+	is_selected(name) {
+		return this.state.select_all ? !this.state.excluded.has(name) : this.state.selected.has(name);
+	}
+
+	// -- select ------------------------------------------------------------------
+	render_select_html() {
+		const p = this.state.preview;
+		const s = p.summary;
+		const f = this.state.filters;
+		const esc = frappe.utils.escape_html;
+		const n = this.selected_count();
+		const active = p.active_batch
+			? `<div class="fg-cm-banner fg-cm-banner--info">${icon("loader")} ${__("Hay un completado masivo en curso ({0}).", [
+					esc(p.active_batch.name),
+			  ])} <button type="button" class="fg-cm-link fg-cm-open-active" data-name="${esc(p.active_batch.name)}">${__(
+					"Ver progreso"
+			  )}</button></div>`
+			: "";
+		const policy = s.force_complete_enabled
+			? `<div class="fg-cm-banner fg-cm-banner--warning">${icon("triangle-alert")} ${__(
+					"«Completar sin inventario» está ACTIVADA: {0} pedido(s) elegible(s) se completarán sin inventario suficiente y quedarán marcados. Los faltantes pendientes y las inconsistencias siguen bloqueados.",
+					[s.without_stock]
+			  )}</div>`
+			: `<div class="fg-cm-banner fg-cm-banner--neutral">${icon("shield-check")} ${__(
+					"«Completar sin inventario» está DESACTIVADA: solo se completan pedidos con inventario suficiente."
+			  )}</div>`;
+		const tiles = `
+			<div class="fg-cm-tiles">
+				<div class="fg-cm-tile fg-cm-tile--ok">${icon("circle-check-big")}<div><b>${s.eligible}</b><span>${__(
+			"Pedidos elegibles"
+		)}</span></div></div>
+				<div class="fg-cm-tile fg-cm-tile--danger">${icon("triangle-alert")}<div><b>${s.with_pending_shortages}</b><span>${__(
+			"Con faltantes pendientes"
+		)}</span></div></div>
+				<div class="fg-cm-tile fg-cm-tile--info">${icon("package")}<div><b>${s.total}</b><span>${__(
+			"En alistamiento (total)"
+		)}</span></div></div>
+				<div class="fg-cm-tile fg-cm-tile--muted">${icon("shield-check")}<div><b>${s.excluded - s.with_pending_shortages}</b><span>${__(
+			"Otros excluidos (inconsistencias, etc.)"
+		)}</span></div></div>
+			</div>`;
+		const rows = p.rows.length
+			? p.rows.map((r) => this.render_row_html(r)).join("")
+			: `<div class="fg-cm-empty">${
+					this.state.tab === "eligible" ? __("No hay pedidos elegibles con estos filtros.") : __("No hay pedidos excluidos.")
+			  }</div>`;
+		const pages = Math.max(Math.ceil(p.total_in_view / p.page_length), 1);
+		const all_checked = this.state.select_all && !this.state.excluded.size;
+		return `
+			${active}
+			<div class="fg-cm-filters">
+				<label class="fg-cm-field">${icon("calendar", "fg-icon-sm")} <span>${__("Desde")}</span>
+					<input type="date" class="fg-cm-date-from" value="${esc(f.date_from)}" aria-label="${__("Fecha desde")}"></label>
+				<label class="fg-cm-field">${icon("calendar", "fg-icon-sm")} <span>${__("Hasta")}</span>
+					<input type="date" class="fg-cm-date-to" value="${esc(f.date_to)}" aria-label="${__("Fecha hasta")}"></label>
+				<label class="fg-cm-field fg-cm-field--search">${icon("search", "fg-icon-sm")}
+					<input type="search" class="fg-cm-search" value="${esc(f.search)}" maxlength="100" placeholder="${__(
+			"Buscar por cliente o pedido..."
+		)}" aria-label="${__("Buscar por cliente o pedido")}"></label>
+				<button type="button" class="fg-cm-btn fg-cm-clear">${__("Limpiar filtros")}</button>
+			</div>
+			${tiles}
+			${policy}
+			<div class="fg-cm-tabs" role="tablist">
+				<button type="button" role="tab" class="fg-cm-tab ${this.state.tab === "eligible" ? "is-active" : ""}" data-tab="eligible">${__(
+			"Elegibles"
+		)} (${s.eligible})</button>
+				<button type="button" role="tab" class="fg-cm-tab ${this.state.tab === "excluded" ? "is-active" : ""}" data-tab="excluded">${__(
+			"Excluidos"
+		)} (${s.excluded})</button>
+			</div>
+			<div class="fg-cm-table-wrap ${this.state.loading ? "is-loading" : ""}">
+				<div class="fg-cm-table">
+					<div class="fg-cm-tr fg-cm-th">
+						<span></span><span>${__("Pedido")}</span><span>${__("Cliente")}</span><span>${__("Productos")}</span><span>${__(
+			"Estado"
+		)}</span><span>${this.state.tab === "eligible" ? __("Cantidades que se registrarán") : __("Motivo (no elegible)")}</span>
+					</div>
+					${rows}
+				</div>
+			</div>
+			${
+				pages > 1
+					? `<div class="fg-cm-pager"><button type="button" class="fg-cm-btn fg-cm-prev" ${p.page <= 1 ? "disabled" : ""}>${icon(
+							"chevron-left"
+					  )}</button><span>${__("Página {0} de {1}", [p.page, pages])}</span><button type="button" class="fg-cm-btn fg-cm-next" ${
+							p.page >= pages ? "disabled" : ""
+					  }>${icon("chevron-right")}</button></div>`
+					: ""
+			}
+			<label class="fg-cm-check fg-cm-select-all-wrap">
+				<input type="checkbox" class="fg-cm-select-all" ${all_checked ? "checked" : ""} ${s.eligible ? "" : "disabled"}>
+				<span>${__("Seleccionar todos los pedidos elegibles ({0})", [s.eligible])}</span>
+			</label>
+			<div class="fg-cm-footer">
+				<label class="fg-cm-check fg-cm-confirm-wrap">
+					<input type="checkbox" class="fg-cm-confirm" ${this.state.confirmed ? "checked" : ""}>
+					<span>${esc(p.confirmation_text)}</span>
+				</label>
+				<div class="fg-cm-actions">
+					<button type="button" class="fg-cm-btn fg-cm-show-history">${icon("clock")} ${__("Historial")}</button>
+					<button type="button" class="fg-cm-btn fg-cm-cancel">${__("Cancelar")}</button>
+					<button type="button" class="fg-cm-btn fg-cm-btn--success fg-cm-go-review" ${
+						n && this.state.confirmed && !p.active_batch ? "" : "disabled"
+					}>${icon("circle-check-big")} ${__("Completar {0} pedidos seleccionados", [n])}</button>
+				</div>
+			</div>
+		`;
+	}
+
+	fill_summary(r) {
+		if (!r.fill.length) return __("Bodega ya registró todas las cantidades");
+		const units = format_qty(r.fill_units);
+		return r.fill.length === 1
+			? __("1 línea · {0} unidades", [units])
+			: __("{0} líneas · {1} unidades", [r.fill.length, units]);
+	}
+
+	render_fill_list_html(fill) {
+		const esc = frappe.utils.escape_html;
+		return `<ul class="fg-cm-fill">${fill
+			.map(
+				(l) => `<li><b>${esc(l.item_name)}</b> <span class="fg-cm-muted">${esc(l.item_code)} · ${esc(l.warehouse)}</span><br>
+				${__("Alistado registrado")}: ${format_qty(l.picked_qty)} ${__("de")} ${format_qty(l.requested_qty)} ${esc(l.uom || "")}
+				→ <b>${__("se registrarán {0} {1}", [format_qty(l.requested_qty), esc(l.uom || "")])}</b> (+${format_qty(l.fill_qty)})</li>`
+			)
+			.join("")}</ul>`;
+	}
+
+	render_row_html(r) {
+		const esc = frappe.utils.escape_html;
+		const checked = r.eligible && this.is_selected(r.pick_list);
+		let badge;
+		if (!r.eligible) badge = `<span class="fg-cm-badge fg-cm-badge--no">${__("No elegible")}</span>`;
+		else if (r.without_stock) badge = `<span class="fg-cm-badge fg-cm-badge--warn">${__("Elegible · sin inventario")}</span>`;
+		else badge = `<span class="fg-cm-badge fg-cm-badge--ok">${__("Elegible")}</span>`;
+		let detail;
+		if (!r.eligible) {
+			detail = `<span class="fg-cm-reason">${esc(r.reason || "")}</span>`;
+		} else {
+			const open = this.state.expanded.has(r.pick_list);
+			detail = r.fill.length
+				? `<button type="button" class="fg-cm-link fg-cm-toggle-fill" data-name="${esc(r.pick_list)}" aria-expanded="${open}">${this.fill_summary(
+						r
+				  )} ${icon(open ? "chevron-up" : "chevron-down", "fg-icon-sm")}</button>${open ? this.render_fill_list_html(r.fill) : ""}`
+				: `<span class="fg-cm-muted">${this.fill_summary(r)}</span>`;
+		}
+		return `
+			<div class="fg-cm-tr ${r.eligible ? "" : "is-excluded"}">
+				<span data-label=""><input type="checkbox" class="fg-cm-row-check" data-name="${esc(r.pick_list)}" ${checked ? "checked" : ""} ${
+			r.eligible ? "" : "disabled"
+		} aria-label="${__("Seleccionar {0}", [esc(r.commercial_name || r.pick_list)])}"></span>
+				<span data-label="${__("Pedido")}"><b>${esc(r.commercial_name || r.sales_order || r.pick_list)}</b><br><span class="fg-cm-muted">${esc(
+			r.pick_list
+		)}</span></span>
+				<span data-label="${__("Cliente")}">${esc(r.customer_name || r.customer || "")}</span>
+				<span data-label="${__("Productos")}">${r.item_count}</span>
+				<span data-label="${__("Estado")}">${badge}</span>
+				<span data-label="${r.eligible ? __("Cantidades") : __("Motivo")}">${detail}</span>
+			</div>`;
+	}
+
+	// -- review ------------------------------------------------------------------
+	open_review() {
+		const p = this.state.preview;
+		if (!this.selected_count() || !this.state.confirmed || p.active_batch) return;
+		this.state.request_id = this.state.request_id || new_request_id();
+		const done = (rows) => {
+			this.state.review_rows = rows;
+			this.state.view = "review";
+			this.render();
+		};
+		if (!this.state.select_all) {
+			done([...this.state.selected].map((n) => this.rows_by_name.get(n)).filter(Boolean));
+			return;
+		}
+		// Every eligible order of every page (served from the server cache).
+		this.render_loading();
+		const all = [];
+		const fetch = (page) =>
+			this.call("get_preview", this.preview_args({ view: "eligible", page, page_length: 200, refresh: 0 })).then((data) => {
+				all.push(...data.rows);
+				return data.has_more ? fetch(page + 1) : all;
+			});
+		fetch(1)
+			.then((rows) => done(rows.filter((r) => !this.state.excluded.has(r.pick_list))))
+			.catch(() => {
+				this.state.view = "select";
+				this.render();
+			});
+	}
+
+	render_review_html() {
+		const esc = frappe.utils.escape_html;
+		const rows = this.state.review_rows || [];
+		const with_fill = rows.filter((r) => r.fill.length);
+		const lines = with_fill.reduce((a, r) => a + r.fill.length, 0);
+		const units = rows.reduce((a, r) => a + flt(r.fill_units), 0);
+		const without_stock = rows.filter((r) => r.without_stock).length;
+		const list = rows
+			.map(
+				(r) => `
+				<div class="fg-cm-review-order ${r.without_stock ? "is-warn" : ""}">
+					<div class="fg-cm-review-head"><b>${esc(r.commercial_name || r.pick_list)}</b> · ${esc(r.customer_name || r.customer || "")}
+						${r.without_stock ? `<span class="fg-cm-badge fg-cm-badge--warn">${__("Sin inventario suficiente")}</span>` : ""}</div>
+					${r.fill.length ? this.render_fill_list_html(r.fill) : `<div class="fg-cm-muted">${__("Bodega ya registró todas las cantidades; solo se completa el pedido.")}</div>`}
+				</div>`
+			)
+			.join("");
+		return `
+			<div class="fg-cm-review-summary">
+				<div><b>${rows.length}</b><span>${__("pedidos se completarán")}</span></div>
+				<div><b>${lines}</b><span>${__("líneas con cantidades por registrar administrativamente")}</span></div>
+				<div><b>${format_qty(units)}</b><span>${__("unidades registradas como alistadas")}</span></div>
+				<div class="${without_stock ? "is-warn" : ""}"><b>${without_stock}</b><span>${__("sin inventario suficiente")}</span></div>
+			</div>
+			<div class="fg-cm-banner fg-cm-banner--neutral">${icon("info")} ${__(
+			"Revisa las cantidades. Al confirmar, cada pedido se completa por separado: se registra lo alistado, se genera su salida de inventario y queda una nota con tu usuario y la fecha. No se generan facturas ni cobros."
+		)}</div>
+			<div class="fg-cm-review-list">${list}</div>
+			<div class="fg-cm-footer">
+				<div class="fg-cm-confirm-echo">${icon("circle-check-big", "fg-icon-sm")} ${esc(this.state.preview.confirmation_text)}</div>
+				<div class="fg-cm-actions">
+					<button type="button" class="fg-cm-btn fg-cm-back">${icon("chevron-left")} ${__("Volver")}</button>
+					<button type="button" class="fg-cm-btn fg-cm-btn--success fg-cm-submit" ${this.state.submitting ? "disabled" : ""}>
+						${this.state.submitting ? `<span class="fg-cm-spin"></span>` : icon("circle-check-big")} ${__("Confirmar y completar {0} pedidos", [
+			rows.length,
+		])}</button>
+				</div>
+			</div>
+		`;
+	}
+
+	submit() {
+		if (this.state.submitting) return; // double click
+		this.state.submitting = true;
+		this.$body.find(".fg-cm-submit").prop("disabled", true).html(`<span class="fg-cm-spin"></span> ${__("Enviando…")}`);
+		const f = this.state.filters;
+		const args = {
+			date_from: f.date_from || null,
+			date_to: f.date_to || null,
+			search: (f.search || "").trim(),
+			physical_confirmed: 1,
+			select_all: this.state.select_all ? 1 : 0,
+			pick_lists: JSON.stringify(this.state.select_all ? [] : [...this.state.selected]),
+			excluded_pick_lists: JSON.stringify([...this.state.excluded]),
+			client_request_id: this.state.request_id,
+		};
+		this.call("confirm", args, "POST")
+			.then((status) => {
+				this.state.submitting = false;
+				this.state.request_id = null;
+				this.state.selected.clear();
+				this.state.excluded.clear();
+				this.state.select_all = false;
+				this.state.confirmed = false;
+				if (status.not_eligible && status.not_eligible.length) {
+					frappe.show_alert(
+						{ message: __("{0} pedido(s) dejaron de ser elegibles y no se incluyeron.", [status.not_eligible.length]), indicator: "orange" },
+						7
+					);
+				}
+				this.show_status(status);
+			})
+			.catch(() => {
+				// Same request id on a retry: the server never creates two batches.
+				this.state.submitting = false;
+				this.render();
+			});
+	}
+
+	// -- progress / results ------------------------------------------------------
+	show_batch(name) {
+		this.state.result_filter = "";
+		this.state.status_page = 1;
+		this.render_loading();
+		this.call("get_status", { batch_name: name }).then((status) => this.show_status(status));
+	}
+
+	show_status(status) {
+		this.state.batch = status.name;
+		this.state.status = status;
+		this.state.view = "progress";
+		this.render();
+		clearTimeout(this.poll_timer);
+		if (!status.finished && !status.can_resume) this.poll_timer = setTimeout(() => this.poll(), 1500);
+	}
+
+	poll() {
+		if (!this.is_open() || this.state.view !== "progress") return;
+		this.call("get_status", {
+			batch_name: this.state.batch,
+			result: this.state.result_filter || null,
+			page: this.state.status_page,
+		}).then((status) => {
+			if (this.state.view === "progress" && status.name === this.state.batch) this.show_status(status);
+		});
+	}
+
+	render_progress_html() {
+		const st = this.state.status;
+		const esc = frappe.utils.escape_html;
+		const pct = Math.min(100, st.progress_percent || 0);
+		const state_label = st.finished
+			? st.failed
+				? __("Terminado con errores")
+				: __("Terminado")
+			: st.can_resume
+			? __("Interrumpido")
+			: __("Procesando…");
+		const filters = [
+			["", __("Todos"), st.total_selected],
+			["Completado", __("Completados"), st.completed],
+			["Omitido", __("Omitidos"), st.skipped],
+			["Error", __("Errores"), st.failed],
+		];
+		const items = (st.items || [])
+			.map((i) => {
+				const cls = { Completado: "ok", Omitido: "warn", Error: "no", Pendiente: "muted" }[i.result] || "muted";
+				const filled = (i.filled_lines || []).length
+					? `<div class="fg-cm-muted">${__("Registrado administrativamente")}: ${i.filled_lines
+							.map((l) => `${esc(l.item_code)} +${format_qty(l.fill_qty)} ${esc(l.uom || "")}`)
+							.join(", ")}</div>`
+					: "";
+				return `<div class="fg-cm-tr fg-cm-tr--result">
+					<span data-label="${__("Pedido")}"><b>${esc(i.commercial_name || i.pick_list)}</b><br><span class="fg-cm-muted">${esc(i.pick_list)}</span></span>
+					<span data-label="${__("Cliente")}">${esc(i.customer_name || "")}</span>
+					<span data-label="${__("Resultado")}"><span class="fg-cm-badge fg-cm-badge--${cls}">${esc(i.result)}</span>
+						${i.completed_without_stock ? `<span class="fg-cm-badge fg-cm-badge--warn">${__("Sin inventario")}</span>` : ""}</span>
+					<span data-label="${__("Detalle")}">${esc(i.message || "")}${filled}${
+					i.stock_entry ? `<div class="fg-cm-muted">${__("Salida de inventario")}: ${esc(i.stock_entry)}</div>` : ""
+				}</span>
+				</div>`;
+			})
+			.join("");
+		const pages = Math.max(Math.ceil((st.items_total || 0) / 50), 1);
+		return `
+			<div class="fg-cm-progress-head">
+				<div><b>${esc(st.name)}</b> · ${state_label}</div>
+				<div class="fg-cm-muted">${__("Ejecutado por {0}", [esc(st.requested_by_name || st.requested_by)])} · ${
+			st.queued_on ? frappe.datetime.str_to_user(st.queued_on) : ""
+		}${st.force_policy_enabled ? " · " + __("«Completar sin inventario» activa") : ""}</div>
+			</div>
+			<div class="fg-cm-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
+				<div class="fg-cm-bar-fill ${st.finished ? "is-done" : ""}" style="width:${pct}%"></div>
+			</div>
+			<div class="fg-cm-muted fg-cm-bar-label">${__("{0} de {1} pedidos procesados ({2}%)", [st.processed, st.total_selected, pct])}</div>
+			<div class="fg-cm-tiles fg-cm-tiles--5">
+				<div class="fg-cm-tile fg-cm-tile--ok"><div><b>${st.completed}</b><span>${__("Completados")}</span></div></div>
+				<div class="fg-cm-tile fg-cm-tile--warning"><div><b>${st.completed_without_stock}</b><span>${__("Completados sin inventario")}</span></div></div>
+				<div class="fg-cm-tile fg-cm-tile--muted"><div><b>${st.skipped}</b><span>${__("Omitidos")}</span></div></div>
+				<div class="fg-cm-tile fg-cm-tile--danger"><div><b>${st.failed}</b><span>${__("Errores")}</span></div></div>
+				<div class="fg-cm-tile fg-cm-tile--info"><div><b>${st.pending}</b><span>${__("Pendientes")}</span></div></div>
+			</div>
+			${
+				st.can_resume
+					? `<div class="fg-cm-banner fg-cm-banner--warning">${icon("triangle-alert")} ${__(
+							"El proceso se interrumpió. Los pedidos ya completados se conservan; puedes reanudar solo los pendientes o cerrar el lote."
+					  )} <button type="button" class="fg-cm-btn fg-cm-resume">${__("Reanudar")}</button> <button type="button" class="fg-cm-btn fg-cm-close-batch">${__(
+							"Cerrar lote"
+					  )}</button></div>`
+					: ""
+			}
+			<div class="fg-cm-tabs" role="tablist">${filters
+				.map(
+					([value, label, count]) =>
+						`<button type="button" class="fg-cm-tab fg-cm-result-filter ${this.state.result_filter === value ? "is-active" : ""}" data-result="${value}">${label} (${count})</button>`
+				)
+				.join("")}</div>
+			<div class="fg-cm-table fg-cm-table--results">${items || `<div class="fg-cm-empty">${__("Sin pedidos en este filtro.")}</div>`}</div>
+			${
+				pages > 1
+					? `<div class="fg-cm-pager"><button type="button" class="fg-cm-btn fg-cm-status-prev" ${
+							this.state.status_page <= 1 ? "disabled" : ""
+					  }>${icon("chevron-left")}</button><span>${__("Página {0} de {1}", [this.state.status_page, pages])}</span><button type="button" class="fg-cm-btn fg-cm-status-next" ${
+							this.state.status_page >= pages ? "disabled" : ""
+					  }>${icon("chevron-right")}</button></div>`
+					: ""
+			}
+			<div class="fg-cm-footer">
+				<div></div>
+				<div class="fg-cm-actions">
+					<button type="button" class="fg-cm-btn fg-cm-show-history">${icon("clock")} ${__("Historial")}</button>
+					${st.finished ? `<button type="button" class="fg-cm-btn fg-cm-new">${__("Nuevo completado")}</button>` : ""}
+					<button type="button" class="fg-cm-btn fg-cm-btn--success fg-cm-cancel">${__("Cerrar")}</button>
+				</div>
+			</div>
+		`;
+	}
+
+	// -- history -----------------------------------------------------------------
+	load_history() {
+		this.state.view = "history";
+		this.render_loading();
+		this.call("get_history", { page: this.state.history_page }).then((data) => {
+			this.state.history = data;
+			if (this.state.view === "history") this.render();
+		});
+	}
+
+	render_history_html() {
+		const h = this.state.history || { rows: [], total: 0 };
+		const esc = frappe.utils.escape_html;
+		const rows = h.rows
+			.map(
+				(b) => `<div class="fg-cm-tr fg-cm-tr--history" data-name="${esc(b.name)}" role="button" tabindex="0">
+					<span data-label="${__("Lote")}"><b>${esc(b.name)}</b><br><span class="fg-cm-muted">${esc(b.status)}</span></span>
+					<span data-label="${__("Usuario")}">${esc(b.requested_by_name || b.requested_by)}</span>
+					<span data-label="${__("Fecha")}">${b.queued_on ? frappe.datetime.str_to_user(b.queued_on) : ""}</span>
+					<span data-label="${__("Seleccionados")}">${b.total_selected}</span>
+					<span data-label="${__("Completados")}">${b.completed_count}${
+					b.completed_without_stock_count ? ` <span class="fg-cm-badge fg-cm-badge--warn">${b.completed_without_stock_count} ${__("sin inventario")}</span>` : ""
+				}</span>
+					<span data-label="${__("Omitidos / errores")}">${b.skipped_count} / ${b.failed_count}</span>
+				</div>`
+			)
+			.join("");
+		const pages = Math.max(Math.ceil(h.total / (h.page_length || 20)), 1);
+		return `
+			<h3 class="fg-cm-section-title">${__("Historial de completados masivos")}</h3>
+			<div class="fg-cm-table fg-cm-table--history">
+				<div class="fg-cm-tr fg-cm-th"><span>${__("Lote")}</span><span>${__("Usuario")}</span><span>${__("Fecha")}</span><span>${__(
+			"Seleccionados"
+		)}</span><span>${__("Completados")}</span><span>${__("Omitidos / errores")}</span></div>
+				${rows || `<div class="fg-cm-empty">${__("Aún no hay completados masivos.")}</div>`}
+			</div>
+			${
+				pages > 1
+					? `<div class="fg-cm-pager"><button type="button" class="fg-cm-btn fg-cm-history-prev" ${
+							this.state.history_page <= 1 ? "disabled" : ""
+					  }>${icon("chevron-left")}</button><span>${__("Página {0} de {1}", [this.state.history_page, pages])}</span><button type="button" class="fg-cm-btn fg-cm-history-next" ${
+							this.state.history_page >= pages ? "disabled" : ""
+					  }>${icon("chevron-right")}</button></div>`
+					: ""
+			}
+			<div class="fg-cm-footer"><div></div><div class="fg-cm-actions">
+				<button type="button" class="fg-cm-btn fg-cm-back-select">${icon("chevron-left")} ${__("Volver a la selección")}</button>
+			</div></div>
+		`;
+	}
+
+	// -- events ------------------------------------------------------------------
+	bind() {
+		const $b = this.$body;
+		const reload = () => {
+			this.state.page = 1;
+			this.load_preview(true);
+		};
+		$b.find(".fg-cm-cancel").on("click", () => this.close());
+		$b.find(".fg-cm-show-history").on("click", () => {
+			clearTimeout(this.poll_timer);
+			this.state.history_page = 1;
+			this.load_history();
+		});
+		$b.find(".fg-cm-open-active").on("click", (e) => this.show_batch($(e.currentTarget).data("name")));
+
+		// select
+		const on_date = (field) => (e) => {
+			const f = this.state.filters;
+			const value = $(e.currentTarget).val() || "";
+			const from = field === "date_from" ? value : f.date_from;
+			const to = field === "date_to" ? value : f.date_to;
+			if (from && to && from > to) {
+				frappe.show_alert({ message: __("La fecha «Desde» no puede ser posterior a «Hasta»."), indicator: "orange" }, 4);
+				$(e.currentTarget).val(f[field]);
+				return;
+			}
+			f[field] = value;
+			reload();
+		};
+		$b.find(".fg-cm-date-from").on("change", on_date("date_from"));
+		$b.find(".fg-cm-date-to").on("change", on_date("date_to"));
+		$b.find(".fg-cm-search").on("input", (e) => {
+			this.state.filters.search = $(e.currentTarget).val();
+			clearTimeout(this.search_timer);
+			this.search_timer = setTimeout(reload, 400);
+		});
+		$b.find(".fg-cm-clear").on("click", () => {
+			this.state.filters = { date_from: "", date_to: "", search: "" };
+			reload();
+		});
+		$b.find(".fg-cm-tab[data-tab]").on("click", (e) => {
+			this.state.tab = $(e.currentTarget).data("tab");
+			this.state.page = 1;
+			this.load_preview(false);
+		});
+		$b.find(".fg-cm-prev").on("click", () => {
+			this.state.page = Math.max(this.state.page - 1, 1);
+			this.load_preview(false);
+		});
+		$b.find(".fg-cm-next").on("click", () => {
+			this.state.page += 1;
+			this.load_preview(false);
+		});
+		$b.find(".fg-cm-row-check").on("change", (e) => {
+			const name = $(e.currentTarget).data("name");
+			const on = $(e.currentTarget).is(":checked");
+			if (this.state.select_all) {
+				if (on) this.state.excluded.delete(name);
+				else this.state.excluded.add(name);
+			} else if (on) this.state.selected.add(name);
+			else this.state.selected.delete(name);
+			this.render();
+		});
+		$b.find(".fg-cm-select-all").on("change", (e) => {
+			this.state.select_all = $(e.currentTarget).is(":checked");
+			this.state.excluded.clear();
+			this.state.selected.clear();
+			this.render();
+		});
+		$b.find(".fg-cm-confirm").on("change", (e) => {
+			this.state.confirmed = $(e.currentTarget).is(":checked");
+			this.render();
+		});
+		$b.find(".fg-cm-toggle-fill").on("click", (e) => {
+			const name = $(e.currentTarget).data("name");
+			if (this.state.expanded.has(name)) this.state.expanded.delete(name);
+			else this.state.expanded.add(name);
+			this.render();
+		});
+		$b.find(".fg-cm-go-review").on("click", () => this.open_review());
+
+		// review
+		$b.find(".fg-cm-back").on("click", () => {
+			this.state.view = "select";
+			this.render();
+		});
+		$b.find(".fg-cm-submit").on("click", () => this.submit());
+
+		// progress
+		$b.find(".fg-cm-result-filter").on("click", (e) => {
+			this.state.result_filter = $(e.currentTarget).data("result") || "";
+			this.state.status_page = 1;
+			this.poll();
+		});
+		$b.find(".fg-cm-status-prev").on("click", () => {
+			this.state.status_page = Math.max(this.state.status_page - 1, 1);
+			this.poll();
+		});
+		$b.find(".fg-cm-status-next").on("click", () => {
+			this.state.status_page += 1;
+			this.poll();
+		});
+		$b.find(".fg-cm-resume").on("click", () =>
+			this.call("resume", { batch_name: this.state.batch }, "POST").then((s) => this.show_status(s))
+		);
+		$b.find(".fg-cm-close-batch").on("click", () =>
+			frappe.confirm(__("¿Cerrar el lote sin procesar los pedidos pendientes? Los ya completados se conservan."), () =>
+				this.call("close", { batch_name: this.state.batch }, "POST").then((s) => this.show_status(s))
+			)
+		);
+		$b.find(".fg-cm-new").on("click", () => {
+			clearTimeout(this.poll_timer);
+			this.state.view = "select";
+			this.state.preview = null;
+			this.load_preview(true);
+		});
+
+		// history
+		$b.find(".fg-cm-tr--history").on("click keydown", (e) => {
+			if (e.type === "keydown" && e.key !== "Enter") return;
+			this.show_batch($(e.currentTarget).data("name"));
+		});
+		$b.find(".fg-cm-history-prev").on("click", () => {
+			this.state.history_page = Math.max(this.state.history_page - 1, 1);
+			this.load_history();
+		});
+		$b.find(".fg-cm-history-next").on("click", () => {
+			this.state.history_page += 1;
+			this.load_history();
+		});
+		$b.find(".fg-cm-back-select").on("click", () => {
+			this.state.view = "select";
+			if (this.state.preview) this.render();
+			else this.load_preview(true);
+		});
+	}
+};
+
+function new_request_id() {
+	if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
+	return "cm-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
 }

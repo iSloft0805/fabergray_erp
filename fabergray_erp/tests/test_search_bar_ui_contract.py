@@ -113,7 +113,9 @@ class TestEveryModuleHasASearchBarWiredToASource(IntegrationTestCase):
 	_EXPECTED_MODE = {
 		"ventas": "client",
 		"cotizaciones": "client",
-		"bodega": "client",
+		# BODEGA-OPT: Bodega's queue is server-paginated now (get_queue_page):
+		# its search travels as `search:` with the page, never a client filter.
+		"bodega": "server",
 		"facturacion": "both",  # billing-review queue: client: pick-list queue: server
 		"recorridos": "server",
 		"centro_faltantes": "server",
@@ -125,7 +127,7 @@ class TestEveryModuleHasASearchBarWiredToASource(IntegrationTestCase):
 		cls.js = {module: _read(path) for module, path in _PAGE_JS.items()}
 
 	def test_client_side_modules_call_the_shared_matcher(self):
-		for module in ("ventas", "cotizaciones", "bodega"):
+		for module in ("ventas", "cotizaciones"):
 			self.assertIn(
 				"fabergray_erp.search.matches_operational_search",
 				self.js[module],
@@ -138,6 +140,12 @@ class TestEveryModuleHasASearchBarWiredToASource(IntegrationTestCase):
 		# The pick-list (Pendientes de Facturar) queue is server-paginated
 		# -- its search must be a `txt` round trip, not a client filter.
 		self.assertIn("txt:", js)
+
+	def test_bodega_sends_its_search_to_the_paginated_endpoint(self):
+		js = self.js["bodega"]
+		self.assertIn('this.call("get_queue_page", this.list_args(key))', js)
+		self.assertIn("search: (L.search || \"\").trim()", js)
+		self.assertNotIn("fabergray_erp.search.matches_operational_search", js)
 
 	def test_server_side_modules_send_txt_to_their_own_endpoint(self):
 		for module in ("recorridos", "centro_faltantes"):
