@@ -696,6 +696,17 @@
 	gap: 8px;
 }
 
+/* Every footer button that carries a FabriGray icon (dress_dialog_button()
+ * in recorridos.js): icon + label side by side whatever class Frappe gives
+ * the button (.btn-*, .btn-modal-* or the v16 .es-button of
+ * add_custom_action()). Layout only -- colors stay with the rules above. */
+.fg-route-dialog .modal-footer .fg-dialog-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+}
+
 /* -- Rich header (icon square + title + subtitle), passed as the       */
 /* Dialog's own `title` HTML string -- same technique facturacion.js's   */
 /* own review dialog already uses for a rich modal-title. -------------- */

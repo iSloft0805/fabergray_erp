@@ -1005,12 +1005,14 @@ fabergray_erp.Recorridos = class Recorridos {
 				{ fieldtype: "Section Break" },
 				{ fieldtype: "HTML", fieldname: "stops_html" },
 			],
-			primary_action_label: `${icon("send", "fg-icon-sm")} ${__("Crear recorrido")}`,
+			// Plain-text label; the icon is a DOM node (dress_dialog_button).
+			primary_action_label: __("Crear recorrido"),
 			primary_action: () => this.submit_create_route(dialog),
 			secondary_action_label: __("Cancelar"),
 			secondary_action: () => dialog.hide(),
 		});
 		dialog.$wrapper.addClass("fg-route-dialog fg-recorridos-create-dialog");
+		dress_dialog_button(dialog.get_primary_btn(), "send");
 		// modal-dialog-scrollable is Bootstrap 4's OWN opt-in for exactly
 		// this shape (fixed header/footer, internally-scrolling body) --
 		// see this class's own big comment further down for why adding it
@@ -1752,10 +1754,11 @@ fabergray_erp.Recorridos = class Recorridos {
 		dialog.custom_actions.empty();
 		if (is_borrador || is_planificado) {
 			dialog.add_custom_action(
-				`${icon("trash-2", "fg-icon-sm")} ${__("Cancelar recorrido")}`,
+				__("Cancelar recorrido"),
 				() => this.confirm_cancel_route_from_detail(),
 				"fg-route-btn-cancel"
 			);
+			dress_dialog_button(dialog.custom_actions.find(".fg-route-btn-cancel"), "trash-2");
 		}
 		// Fase 26.2 -- the primary action per status. INICIAR/CONTINUAR get
 		// .fg-route-btn-start (a solid, taller CTA) so they read as far more
@@ -1764,20 +1767,19 @@ fabergray_erp.Recorridos = class Recorridos {
 		const $primary = dialog.get_primary_btn();
 		$primary.removeClass("hide fg-route-btn-start");
 		if (is_borrador) {
-			dialog.set_primary_action(`${icon("calendar-check", "fg-icon-sm")} ${__("Planificar recorrido")}`, () =>
-				this.confirm_plan_route_from_detail()
-			);
+			dialog.set_primary_action(__("Planificar recorrido"), () => this.confirm_plan_route_from_detail());
+			dress_dialog_button(dialog.get_primary_btn(), "calendar-check");
 		} else if (is_planificado) {
-			dialog.set_primary_action(`${icon("play", "fg-icon-sm")} ${__("INICIAR RECORRIDO")}`, () =>
-				this.confirm_start_route_from_detail()
-			);
+			dialog.set_primary_action(__("INICIAR RECORRIDO"), () => this.confirm_start_route_from_detail());
+			dress_dialog_button(dialog.get_primary_btn(), "play");
 			$primary.addClass("fg-route-btn-start");
 		} else if (d.status === "En Ruta") {
-			dialog.set_primary_action(`${icon("navigation", "fg-icon-sm")} ${__("CONTINUAR RECORRIDO")}`, () => {
+			dialog.set_primary_action(__("CONTINUAR RECORRIDO"), () => {
 				const detail = this.detail;
 				dialog.hide();
 				this.enter_active_route(detail);
 			});
+			dress_dialog_button(dialog.get_primary_btn(), "navigation");
 			$primary.addClass("fg-route-btn-start");
 		} else {
 			$primary.addClass("hide");
@@ -1911,12 +1913,13 @@ fabergray_erp.Recorridos = class Recorridos {
 					default: stop.longitude || "",
 				},
 			],
-			primary_action_label: `${icon("check", "fg-icon-sm")} ${__("Guardar ubicación")}`,
+			primary_action_label: __("Guardar ubicación"),
 			primary_action: () => this.submit_configure_location(dialog, stop),
 			secondary_action_label: __("Cancelar"),
 			secondary_action: () => dialog.hide(),
 		});
 		dialog.$wrapper.addClass("fg-route-dialog fg-recorridos-geo-dialog");
+		dress_dialog_button(dialog.get_primary_btn(), "check");
 		dialog.$wrapper.find(".modal-dialog").addClass("modal-dialog-scrollable");
 		dialog.show();
 	}
@@ -2862,6 +2865,31 @@ function render_search_empty_html() {
 
 function icon(name, extra_class) {
 	return `<svg class="fg-icon ${extra_class || ""}"><use href="#icon-${name}"></use></svg>`;
+}
+
+// Icono de FabriGray en un botón de frappe.ui.Dialog -- mismo método que
+// facturacion.js. Frappe v16 trata la etiqueta de los botones del diálogo
+// como TEXTO (set_primary_action -> frappe.ui.button.dress con escape_html
+// en .es-button__label; set_secondary_action_label -> $label.text();
+// add_custom_action -> frappe.ui.button({label})): un `<svg>` dentro de la
+// etiqueta se veía literalmente como código. Las builds anteriores de v16
+// usaban .html(label). La etiqueta viaja en texto plano (Frappe la sigue
+// escapando) y el icono se inserta aquí como nodo DOM antes de ella.
+// Idempotente: render_detail_body() vuelve a llamar set_primary_action()
+// en cada refresco y el icono nunca se duplica.
+function dress_dialog_button($btn, icon_name, css_class) {
+	if (!$btn || !$btn.length) return;
+	if (css_class) $btn.addClass(css_class);
+	$btn.addClass("fg-dialog-btn");
+	$btn.children("svg.fg-dialog-btn-icon").remove();
+	$btn.find(".es-button__label").siblings("svg.fg-dialog-btn-icon").remove();
+	const $icon = $(icon(icon_name, "fg-icon-sm fg-dialog-btn-icon")).attr("aria-hidden", "true");
+	const $label = $btn.find(".es-button__label").first();
+	if ($label.length) {
+		$label.before($icon);
+	} else {
+		$btn.prepend($icon);
+	}
 }
 
 function get_initials(name) {
