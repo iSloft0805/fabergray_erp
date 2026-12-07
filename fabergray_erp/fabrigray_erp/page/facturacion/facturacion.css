@@ -1411,42 +1411,124 @@ both review dialogs (never on the queue cards, to keep them compact). */
 	margin-top: 14px;
 }
 
-/* -- Footer buttons -- icon + label, brand blue primary, muted disabled  */
-/* state (both visual AND functional -- disable_primary_action()/         */
-/* enable_primary_action() in facturacion.js toggle the real .disabled    */
-/* class Frappe's own Dialog uses, this only re-skins it). ------------- */
-.fg-fact-review-dialog .btn-modal-secondary,
-.fg-fact-review-dialog .btn-secondary {
-	display: inline-flex;
+/* -- Footer buttons ------------------------------------------------- */
+/* Selected by fabergray_erp's own classes (dress_dialog_button() in     */
+/* facturacion.js), not by Frappe's: v16 builds name them .btn-primary/  */
+/* .btn-secondary or .btn-modal-primary/.btn-modal-secondary + es-button */
+/* -- these rules hold for both. Right-aligned, CERRAR (white, grey      */
+/* border, X) then CONFIRMAR FACTURACIÓN (corporate blue, check).        */
+/* Disabled = Frappe's own `disabled` class/prop toggled by              */
+/* refresh_review_primary_action(): only re-skinned here, never enabled. */
+.fg-fact-review-dialog .modal-footer {
+	display: flex;
+	justify-content: flex-end;
 	align-items: center;
-	gap: 8px;
-	border-radius: 10px;
-	font-weight: 700;
-	padding: 10px 20px;
+	gap: 10px;
 }
 
-.fg-fact-review-dialog .btn-primary {
+.fg-fact-review-dialog .modal-footer .standard-actions {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 10px;
+	margin-left: auto;
+}
+
+.fg-fact-review-dialog .modal-footer .fg-dialog-btn {
 	display: inline-flex;
 	align-items: center;
+	justify-content: center;
 	gap: 8px;
-	border-radius: 10px;
-	font-weight: 700;
+	min-height: 44px;
 	padding: 10px 22px;
-	background: var(--fg-primary, #2b7be4);
-	border-color: var(--fg-primary, #2b7be4);
+	border-radius: 10px;
+	font-weight: 700;
+	font-size: 0.9rem;
+	letter-spacing: 0.01em;
+	line-height: 1.2;
+	white-space: nowrap;
+	box-shadow: none;
+	transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
 }
 
-.fg-fact-review-dialog .btn-primary:hover:not(.disabled) {
+.fg-fact-review-dialog .modal-footer .fg-dialog-btn .fg-dialog-btn-icon {
+	width: 16px;
+	height: 16px;
+	stroke-width: 2.4;
+}
+
+.fg-fact-review-dialog .modal-footer .fg-fact-review-btn-close {
+	background: #fff;
+	border: 1.5px solid var(--fg-border-strong, #d0d5dd);
+	color: var(--fg-text, #101828);
+}
+
+.fg-fact-review-dialog .modal-footer .fg-fact-review-btn-close:hover {
+	background: var(--fg-bg, #f8fafc);
+	border-color: var(--fg-text-faint, #98a2b3);
+	color: var(--fg-text, #101828);
+}
+
+.fg-fact-review-dialog .modal-footer .fg-fact-review-btn-confirm {
+	background: var(--fg-primary, #2b7be4);
+	border: 1.5px solid var(--fg-primary, #2b7be4);
+	color: #fff;
+}
+
+.fg-fact-review-dialog .modal-footer .fg-fact-review-btn-confirm:hover:not(.disabled):not(:disabled) {
 	background: var(--fg-primary-dark, #1e63c4);
 	border-color: var(--fg-primary-dark, #1e63c4);
+	color: #fff;
 }
 
-.fg-fact-review-dialog .btn-primary.disabled {
-	background: var(--fg-primary-tint, #eaf2fd);
-	border-color: var(--fg-primary-tint, #eaf2fd);
-	color: var(--fg-primary, #2b7be4);
-	opacity: 1;
+.fg-fact-review-dialog .modal-footer .fg-fact-review-btn-confirm.disabled,
+.fg-fact-review-dialog .modal-footer .fg-fact-review-btn-confirm:disabled {
+	background: var(--fg-primary, #2b7be4);
+	border-color: var(--fg-primary, #2b7be4);
+	color: #fff;
+	opacity: 0.45;
+	cursor: not-allowed;
 	pointer-events: none;
+}
+
+/* -- Sticky footer: header and footer fixed, only the body scrolls ---- */
+.fg-fact-review-dialog .modal-dialog {
+	margin-top: 24px;
+	margin-bottom: 24px;
+}
+
+.fg-fact-review-dialog .modal-content {
+	display: flex;
+	flex-direction: column;
+	max-height: calc(100vh - 48px);
+	max-height: calc(100dvh - 48px);
+}
+
+.fg-fact-review-dialog .modal-header,
+.fg-fact-review-dialog .modal-footer {
+	flex-shrink: 0;
+}
+
+.fg-fact-review-dialog .modal-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+/* -- Table header: the header cells share the column classes of the   */
+/* data cells (.fg-fact-review-col-qty: 1rem bold dark, -code: blue     */
+/* monospace...), so CANTIDAD rendered larger than its 72px column and  */
+/* ran into UNIDAD. Header cells keep the header's own typography.      */
+.fg-fact-review-table-head > span {
+	font-family: inherit;
+	font-size: inherit;
+	font-weight: inherit;
+	color: inherit;
+	letter-spacing: inherit;
+	min-width: 0;
+	overflow-wrap: break-word;
+	line-height: 1.25;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1546,6 +1628,31 @@ both review dialogs (never on the queue cards, to keep them compact). */
 
 	.fg-fact-review-dialog .modal-body {
 		padding: 18px;
+	}
+
+	.fg-fact-review-dialog .modal-dialog {
+		margin: 8px auto;
+		width: calc(100% - 16px);
+		max-width: none;
+	}
+
+	.fg-fact-review-dialog .modal-content {
+		max-height: calc(100vh - 16px);
+		max-height: calc(100dvh - 16px);
+	}
+
+	.fg-fact-review-dialog .modal-footer {
+		padding: 12px 14px;
+	}
+
+	.fg-fact-review-dialog .modal-footer .standard-actions {
+		width: 100%;
+	}
+
+	.fg-fact-review-dialog .modal-footer .fg-dialog-btn {
+		flex: 1 1 0;
+		padding: 10px 12px;
+		white-space: normal;
 	}
 
 	.fg-fact-review-summary-cards {

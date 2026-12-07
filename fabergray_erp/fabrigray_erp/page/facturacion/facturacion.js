@@ -698,12 +698,16 @@ fabergray_erp.Facturacion = class Facturacion {
 			)}</span>${__("Revisar pedido")}</span>`,
 			size: "extra-large",
 			fields: [{ fieldtype: "HTML", fieldname: "review_html" }],
-			primary_action_label: `${icon("check", "fg-icon-sm")} ${__("CONFIRMAR FACTURACIÓN")}`,
+			// Plain-text labels: the icons are added as DOM nodes right below
+			// (dress_dialog_button) -- see that helper for why.
+			primary_action_label: __("CONFIRMAR FACTURACIÓN"),
 			primary_action: () => this.confirm_facturacion_from_dialog(),
-			secondary_action_label: `${icon("x", "fg-icon-sm")} ${__("CERRAR")}`,
+			secondary_action_label: __("CERRAR"),
 			secondary_action: () => dialog.hide(),
 		});
 		dialog.$wrapper.addClass("fg-fact-review-dialog");
+		dress_dialog_button(dialog.get_secondary_btn(), "x", "fg-fact-review-btn-close");
+		dress_dialog_button(dialog.get_primary_btn(), "check", "fg-fact-review-btn-confirm");
 		dialog.disable_primary_action();
 		dialog.fields_dict.review_html.$wrapper.html(
 			`<div class="fg-fact-review-loading">${__("Cargando...")}</div>`
@@ -1640,14 +1644,15 @@ fabergray_erp.Facturacion = class Facturacion {
 			title: __("Revisar cotización"),
 			size: "large",
 			fields: [{ fieldtype: "HTML", fieldname: "billing_review_html" }],
-			primary_action_label: `${icon("check", "fg-icon-sm")} ${__("Aprobar")}`,
+			primary_action_label: __("Aprobar"),
 			primary_action: () => this.confirm_approve_from_dialog(),
 			secondary_action_label: __("Cerrar"),
 			secondary_action: () => dialog.hide(),
 		});
 		dialog.$wrapper.addClass("fg-fact-billing-review-dialog");
+		dress_dialog_button(dialog.get_primary_btn(), "check");
 		dialog.add_custom_action(
-			`${icon("corner-up-left", "fg-icon-sm")} ${__("Devolver a vendedora")}`,
+			__("Devolver a vendedora"),
 			// Commit 25.14 -- reads `this._billing_review_quotation`, NEVER
 			// the closure-captured `name` parameter: apply_billing_price_
 			// mode() re-points that to a NEW (amended) document name after
@@ -1657,6 +1662,7 @@ fabergray_erp.Facturacion = class Facturacion {
 			() => this.open_return_quotation_dialog(this._billing_review_quotation),
 			"fg-fact-billing-return-btn"
 		);
+		dress_dialog_button(dialog.$wrapper.find(".fg-fact-billing-return-btn"), "corner-up-left");
 		dialog.fields_dict.billing_review_html.$wrapper.html(
 			`<div class="fg-fact-review-loading">${__("Cargando...")}</div>`
 		);
@@ -2208,6 +2214,32 @@ function render_search_empty_html() {
 
 function icon(name, extra_class) {
 	return `<svg class="fg-icon ${extra_class || ""}"><use href="#icon-${name}"></use></svg>`;
+}
+
+// Icono de FabriGray en un botón de frappe.ui.Dialog. Frappe v16 trata la
+// etiqueta de los botones del diálogo como TEXTO: set_primary_action() la
+// pasa por frappe.ui.button.dress() (escape_html dentro de
+// .es-button__label), set_secondary_action_label() hace $label.text(), y
+// add_custom_action() usa frappe.ui.button({label}) -- un `<svg>` dentro
+// de la etiqueta se mostraba literalmente como código. Las builds
+// anteriores de v16 usaban .html(label) y por eso no fallaba en todas
+// partes. Por eso la etiqueta viaja en texto plano (escapada por Frappe,
+// sin tocar su sanitización) y el icono se inserta aquí como nodo DOM,
+// antes de la etiqueta: funciona con ambos esquemas de botón y es
+// idempotente (nunca duplica el icono).
+function dress_dialog_button($btn, icon_name, css_class) {
+	if (!$btn || !$btn.length) return;
+	if (css_class) $btn.addClass(css_class);
+	$btn.addClass("fg-dialog-btn");
+	$btn.children("svg.fg-dialog-btn-icon").remove();
+	$btn.find(".es-button__label").siblings("svg.fg-dialog-btn-icon").remove();
+	const $icon = $(icon(icon_name, "fg-icon-sm fg-dialog-btn-icon")).attr("aria-hidden", "true");
+	const $label = $btn.find(".es-button__label").first();
+	if ($label.length) {
+		$label.before($icon);
+	} else {
+		$btn.prepend($icon);
+	}
 }
 
 // Commit 25.22 -- "EMPRESA DEL CLIENTE" classification badge, shared by
