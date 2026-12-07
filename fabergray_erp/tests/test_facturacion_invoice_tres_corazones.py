@@ -11,6 +11,7 @@ clave propia de esta clase y el MISMO inicio, así que los tests afirman
 verifica). Helpers prestados de test_facturacion_invoice_pdf.py y de
 test_facturacion_invoice_numbering.py (funciones, sin heredar el TestCase)."""
 
+import re
 from unittest.mock import patch
 from urllib.parse import quote
 
@@ -398,6 +399,22 @@ class TestTresCorazonesInvoice(IntegrationTestCase):
 		self.assertEqual(invoice_issuers.invoice_print_format(TCC), TCC_FORMAT)
 		self.assertIsNone(invoice_issuers.invoice_print_format("fabrigraySAS"))
 
+	def test_07c_four_column_design_in_both_formats(self):
+		"""Los 2 formatos de 3CORAZONESCAFES: Cant. (con UOM) | Descripción |
+		Vlr. Unitario | Vlr. Total -- sin precio de lista, % de descuento ni
+		códigos internos. El formato de integrandoMAS/ecoluminar no cambia."""
+		for name in (TCC_FORMAT, "3CORAZONESCAFES Factura"):
+			html, css = frappe.db.get_value("Print Format", name, ["html", "css"])
+			heads = re.findall(r"<th[^>]*>([^<]*)</th>", html.split('class="tcc-inv-items"', 1)[1].split("</thead>", 1)[0])
+			self.assertEqual(heads, ["Cant.", "Descripción", "Vlr. Unitario", "Vlr. Total"], name)
+			for removed in ("Vlr. Lista", "tcc-inv-col-disc", "tcc-inv-code", "list_rate_display", "price_list_rate", "discount_display"):
+				self.assertNotIn(removed, html, name)
+			self.assertIn('class="tcc-inv-uom"', html, name)
+			self.assertIn(".tcc-inv-col-num {\n\twidth: 95px;\n\ttext-align: right;", css, name)
+			self.assertIn("TOTAL:", html, name)
+		default_html = frappe.db.get_value("Print Format", DEFAULT_FORMAT, "html")
+		self.assertNotIn("tcc-inv", default_html)
+
 	# -- 4. varios productos, descuentos, impuestos, ajuste, letras -------------
 
 	def test_08_multiple_products_discount_tax_and_rounding(self):
@@ -448,9 +465,21 @@ class TestTresCorazonesInvoice(IntegrationTestCase):
 
 		html = self._html(pl_name, print_format=TCC_FORMAT)
 		self.assertIn(f"No. {number}", html)
-		self.assertIn("Vlr. Lista", html)
+		# Diseño de 4 columnas: ni precio de lista, ni % de descuento, ni
+		# códigos internos; el descuento sigue en el contexto (arriba).
+		for removed in ("Vlr. Lista", ">Desc.<", "tcc-inv-code", line_c["list_rate_display"]):
+			self.assertNotIn(removed, html)
+		for head in ("Cant.", "Descripción", "Vlr. Unitario", "Vlr. Total"):
+			self.assertIn(f">{head}</th>", html)
+		self.assertIn(line_c["rate_display"], html)
+		self.assertIn(line_c["amount_display"], html)
+		# Resumen: con descuento global se omiten Subtotal y Descuento; los
+		# demás valores (IVA, ajuste) y el TOTAL son los mismos de siempre.
 		for row in totals["detail"]:
-			self.assertIn(row["amount_display"], html)
+			if row["label"].startswith("Descuento") or row["label"] == "Subtotal":
+				self.assertNotIn(f'{row["label"]}:</td>', html)
+			else:
+				self.assertIn(row["amount_display"], html)
 		self.assertIn(facturacion._format_money_co(total), html)
 		self.assertIn(facturacion._amount_in_words_es(total), html)
 

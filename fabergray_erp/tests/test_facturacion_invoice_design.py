@@ -163,7 +163,8 @@ class TestFacturacionInvoiceDesign(IntegrationTestCase):
 			fmt = _format(name)
 			self.assertNotIn("fg-inv-fiscal-note", fmt["html"] + fmt["css"], name)
 			self.assertIn("tcc-inv-fiscal-note", fmt["html"], name)
-			self.assertEqual(fmt["modified"], "2026-11-25 00:00:02", name)
+			# Última modificación propia: diseño de 4 columnas (2026-12-07).
+			self.assertEqual(fmt["modified"], "2026-12-07 00:00:00", name)
 		pl_name = self._reviewed_pick_list()
 		self._invoice(pl_name, issuer="3CORAZONESCAFES", payment_method="Efectivo", due_date=nowdate())
 		html = self._html(pl_name, "3CORAZONESCAFES")
