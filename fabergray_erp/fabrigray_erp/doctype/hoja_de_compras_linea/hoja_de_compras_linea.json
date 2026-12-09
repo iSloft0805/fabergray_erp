@@ -1,0 +1,159 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-09 00:00:00.000000",
+ "description": "Línea congelada de una Hoja de Compras: la reimpresión siempre es idéntica.",
+ "doctype": "DocType",
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "field_order": [
+  "gestion_faltante",
+  "reporte",
+  "bloqueo_activo",
+  "estado_linea",
+  "item_code",
+  "item_name",
+  "stock_uom",
+  "cantidad",
+  "proveedor_texto",
+  "proveedor_clave",
+  "valor_unitario",
+  "valor_total",
+  "sales_order",
+  "commercial_name",
+  "customer",
+  "customer_name",
+  "reported_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "gestion_faltante",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Gestión de faltante",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reporte",
+   "fieldtype": "Data",
+   "label": "Reporte de Faltante",
+   "read_only": 1
+  },
+  {
+   "description": "Nombre de la Gestión de faltante mientras la línea está activa; vacío al liberarse. Índice único: un faltante nunca está en dos hojas activas.",
+   "fieldname": "bloqueo_activo",
+   "fieldtype": "Data",
+   "label": "Bloqueo de asignación activa",
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "default": "Pendiente",
+   "fieldname": "estado_linea",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Estado de la línea",
+   "options": "Pendiente\nComprada\nParcial\nNo conseguido\nFaltante solucionado\nRetirada",
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Data",
+   "label": "Código de producto",
+   "read_only": 1
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Producto",
+   "read_only": 1
+  },
+  {
+   "fieldname": "stock_uom",
+   "fieldtype": "Data",
+   "label": "Unidad",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cantidad",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Cantidad",
+   "read_only": 1
+  },
+  {
+   "fieldname": "proveedor_texto",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Proveedor",
+   "length": 140,
+   "read_only": 1
+  },
+  {
+   "fieldname": "proveedor_clave",
+   "fieldtype": "Data",
+   "label": "Clave de proveedor",
+   "length": 140,
+   "read_only": 1
+  },
+  {
+   "fieldname": "valor_unitario",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Valor unitario",
+   "read_only": 1
+  },
+  {
+   "fieldname": "valor_total",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Valor total",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Data",
+   "label": "Pedido (técnico)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "commercial_name",
+   "fieldtype": "Data",
+   "label": "Pedido",
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Data",
+   "label": "Cliente (código)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Cliente",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reported_on",
+   "fieldtype": "Datetime",
+   "label": "Reportado el",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-09 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Fabrigray ERP",
+ "name": "Hoja de Compras Linea",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}

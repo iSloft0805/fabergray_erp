@@ -308,6 +308,9 @@ fabergray_erp.JefeDeBodega = class JefeDeBodega {
 				<button type="button" class="fg-btn fg-btn--solid-primary" data-quick="shortage_reports">${icon(
 					"triangle-alert"
 				)} ${__("Reportes de Faltante")}</button>
+				<button type="button" class="fg-btn fg-btn--solid-primary" data-quick="purchases">${icon(
+					"shopping-cart"
+				)} ${__("Compras de faltantes")}</button>
 				<button type="button" class="fg-btn fg-btn--ghost" data-quick="inventory">${icon(
 					"package"
 				)} ${__("Inventario")}</button>
@@ -400,6 +403,7 @@ fabergray_erp.JefeDeBodega = class JefeDeBodega {
 		// (Commit 22.4/22.6), nunca un segundo módulo de inventario.
 		this.$body.find('[data-quick="pick_lists"]').on("click", () => frappe.set_route("jefe-pick-lists"));
 		this.$body.find('[data-quick="shortage_reports"]').on("click", () => frappe.set_route("centro-faltantes"));
+		this.$body.find('[data-quick="purchases"]').on("click", () => frappe.set_route("compras-faltantes"));
 		this.$body.find('[data-quick="inventory"]').on("click", () => frappe.set_route("inventario"));
 		this.$body.find('[data-quick="warehouses"]').on("click", () => frappe.set_route("almacenes"));
 		// Hotfix "Reporte PDF de faltantes" -- read-only PDF report by period.

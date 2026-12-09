@@ -193,6 +193,8 @@ permission_query_conditions = {
 	# Fase 27.1 -- Cartera: same company boundary.
 	"Cartera Obligacion": "fabergray_erp.permission_conditions.cartera_obligacion_permission_query_conditions",
 	"Cartera Pago": "fabergray_erp.permission_conditions.cartera_pago_permission_query_conditions",
+	# Centro de Faltantes y Compras -- a Comprador only sees its own sheets.
+	"Hoja de Compras": "fabergray_erp.compras_faltantes_service.hoja_permission_query_conditions",
 }
 
 # Fase 27.1 -- single-document company boundary for Cartera (a hook can only
@@ -200,6 +202,7 @@ permission_query_conditions = {
 has_permission = {
 	"Cartera Obligacion": "fabergray_erp.permission_conditions.cartera_company_has_permission",
 	"Cartera Pago": "fabergray_erp.permission_conditions.cartera_company_has_permission",
+	"Hoja de Compras": "fabergray_erp.compras_faltantes_service.hoja_has_permission",
 }
 
 # has_permission = {
@@ -228,6 +231,13 @@ doc_events = {
 	# (never left "En Proceso" forever); see production_service.
 	"Work Order": {
 		"on_cancel": "fabergray_erp.production_service.on_work_order_cancel",
+	},
+	# Centro de Faltantes y Compras -- each report gets its 1:1 Gestion
+	# Faltante (purchase planning) and mirrors its state there. Never
+	# changes the report itself. See compras_faltantes_service.
+	"Reporte de Faltante": {
+		"on_update": "fabergray_erp.compras_faltantes_service.on_report_update",
+		"after_delete": "fabergray_erp.compras_faltantes_service.on_report_delete",
 	},
 	# Commit 25.14 audit fix -- Facturación's Quotation Custom DocPerm
 	# grants `create: 1` (unavoidable: needed for apply_quotation_price_
@@ -385,6 +395,7 @@ fixtures = [
 					"Cartera",
 					"Producción",
 					"Jefe de Producción",
+					"Comprador",
 				],
 			]
 		],
