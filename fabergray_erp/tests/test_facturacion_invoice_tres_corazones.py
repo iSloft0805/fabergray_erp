@@ -400,7 +400,7 @@ class TestTresCorazonesInvoice(IntegrationTestCase):
 		self.assertIsNone(invoice_issuers.invoice_print_format("fabrigraySAS"))
 
 	def test_07c_four_column_design_in_both_formats(self):
-		"""Los 2 formatos de 3CORAZONESCAFES: Cant. (con UOM) | Descripción |
+		"""Los 2 formatos de 3CORAZONESCAFES: Cant. (solo el número) | Descripción |
 		Vlr. Unitario | Vlr. Total -- sin precio de lista, % de descuento ni
 		códigos internos. El formato de integrandoMAS/ecoluminar no cambia."""
 		for name in (TCC_FORMAT, "3CORAZONESCAFES Factura"):
@@ -409,7 +409,14 @@ class TestTresCorazonesInvoice(IntegrationTestCase):
 			self.assertEqual(heads, ["Cant.", "Descripción", "Vlr. Unitario", "Vlr. Total"], name)
 			for removed in ("Vlr. Lista", "tcc-inv-col-disc", "tcc-inv-code", "list_rate_display", "price_list_rate", "discount_display"):
 				self.assertNotIn(removed, html, name)
-			self.assertIn('class="tcc-inv-uom"', html, name)
+			# Hotfix filas compactas: sin unidad bajo la cantidad, filas de ~2 px.
+			self.assertNotIn("tcc-inv-uom", html + css, name)
+			self.assertNotIn("uom", html.split('class="tcc-inv-items"', 1)[1].split("</tbody>", 1)[0], name)
+			self.assertIn(
+				".print-format .tcc-inv-items tbody td {\n\tpadding: 2px 6px !important;\n\tline-height: 1.15 !important;",
+				css,
+				name,
+			)
 			self.assertIn(".tcc-inv-col-num {\n\twidth: 95px;\n\ttext-align: right;", css, name)
 			self.assertIn("TOTAL:", html, name)
 		default_html = frappe.db.get_value("Print Format", DEFAULT_FORMAT, "html")
