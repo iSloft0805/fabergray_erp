@@ -15,98 +15,6 @@
 }
 
 /* ------------------------------------------------------------------ */
-/* Requieren atención -- shortage cards                                */
-/* ------------------------------------------------------------------ */
-.fg-jefe-bodega .fg-attention-grid {
-	display: grid;
-	grid-template-columns: repeat(3, 1fr);
-	gap: 16px;
-	margin-bottom: 28px;
-}
-
-.fg-jefe-bodega .fg-shortage-card {
-	background: var(--fg-card);
-	border: 1px solid var(--fg-border);
-	border-left: 4px solid var(--fg-danger);
-	border-radius: var(--fg-radius-lg);
-	box-shadow: var(--fg-shadow-sm);
-	padding: 18px 20px;
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-}
-
-.fg-jefe-bodega .fg-shortage-card-head {
-	margin-bottom: 2px;
-}
-
-.fg-jefe-bodega .fg-shortage-card-title {
-	font-weight: 700;
-	font-size: 1rem;
-	color: var(--fg-text);
-}
-
-.fg-jefe-bodega .fg-shortage-card-meta {
-	font-size: 0.82rem;
-	color: var(--fg-text-muted);
-	/* Long customer/warehouse names wrap -- never truncated, never overflow. */
-	overflow-wrap: anywhere;
-	min-width: 0;
-}
-
-.fg-jefe-bodega .fg-shortage-card-qty {
-	display: grid;
-	grid-template-columns: repeat(3, 1fr);
-	gap: 10px;
-	background: var(--fg-bg);
-	border: 1px solid var(--fg-border);
-	border-radius: var(--fg-radius-md);
-	padding: 12px 14px;
-	margin: 6px 0;
-}
-
-.fg-jefe-bodega .fg-shortage-card-qty-label {
-	font-size: 0.68rem;
-	color: var(--fg-text-muted);
-	text-transform: uppercase;
-	letter-spacing: 0.02em;
-}
-
-.fg-jefe-bodega .fg-shortage-card-qty-value {
-	font-size: 1.05rem;
-	font-weight: 700;
-	color: var(--fg-text);
-}
-
-.fg-jefe-bodega .fg-shortage-card-qty-value--danger {
-	color: var(--fg-danger);
-}
-
-.fg-jefe-bodega .fg-shortage-card-footer {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	font-size: 0.78rem;
-	color: var(--fg-text-faint);
-	gap: 8px;
-	flex-wrap: wrap;
-}
-
-.fg-jefe-bodega .fg-shortage-card-footer span {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	flex-wrap: wrap;
-	min-width: 0;
-	overflow-wrap: anywhere;
-}
-
-.fg-jefe-bodega .fg-shortage-card-btn {
-	margin-top: 4px;
-	align-self: flex-start;
-}
-
-/* ------------------------------------------------------------------ */
 /* Alistamientos activos                                               */
 /* ------------------------------------------------------------------ */
 .fg-jefe-bodega .fg-active-list {
@@ -231,10 +139,6 @@
 /* matching the same breakpoints already approved for /app/bodega.     */
 /* ------------------------------------------------------------------ */
 @media (max-width: 860px) {
-	.fg-jefe-bodega .fg-attention-grid {
-		grid-template-columns: repeat(2, 1fr);
-	}
-
 	.fg-jefe-bodega .fg-active-row {
 		grid-template-columns: 1fr;
 		gap: 10px;
@@ -246,14 +150,6 @@
 }
 
 @media (max-width: 640px) {
-	.fg-jefe-bodega .fg-attention-grid {
-		grid-template-columns: 1fr;
-	}
-
-	.fg-jefe-bodega .fg-shortage-card-btn {
-		width: 100%;
-	}
-
 	.fg-jefe-bodega .fg-quick-actions {
 		flex-direction: column;
 	}
@@ -408,3 +304,105 @@
 	font-weight: 600;
 	color: var(--red-700, #b91c1c);
 }
+
+/* ------------------------------------------------------------------ */
+/* Navigation: Gestión de faltantes | Hojas de compras | Pedidos |      */
+/* Inventario. Reuses the shared .cf2-tab pills (compras_faltantes_panel */
+/* .css); on a phone the bar scrolls sideways instead of wrapping.     */
+/* ------------------------------------------------------------------ */
+.fg-jefe-bodega .fg-jb-nav .cf2-tabs {
+	flex-wrap: nowrap;
+	overflow-x: auto;
+	-webkit-overflow-scrolling: touch;
+	scrollbar-width: none;
+	padding-bottom: 2px;
+}
+
+.fg-jefe-bodega .fg-jb-nav .cf2-tabs::-webkit-scrollbar {
+	display: none;
+}
+
+.fg-jefe-bodega .fg-jb-nav .cf2-tab {
+	flex: 0 0 auto;
+	white-space: nowrap;
+}
+
+.fg-jefe-bodega .fg-jb-pane {
+	margin-bottom: 28px;
+}
+
+.fg-jefe-bodega .fg-jb-pane[hidden] {
+	display: none;
+}
+
+.fg-jefe-bodega .cf2-embedded .cf2-card {
+	margin-top: 0;
+}
+
+/* Inventario tab: entry cards to the existing Pages */
+.fg-jefe-bodega .fg-jb-links {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 16px;
+}
+
+.fg-jefe-bodega .fg-jb-link-card {
+	appearance: none;
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	text-align: left;
+	background: var(--fg-card);
+	border: 1px solid var(--fg-border);
+	border-radius: var(--fg-radius-lg);
+	box-shadow: var(--fg-shadow-sm);
+	padding: 18px 20px;
+	color: var(--fg-text);
+	cursor: pointer;
+}
+
+.fg-jefe-bodega .fg-jb-link-card:hover {
+	border-color: var(--fg-primary);
+}
+
+.fg-jefe-bodega .fg-jb-link-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 44px;
+	height: 44px;
+	border-radius: 12px;
+	background: var(--fg-primary-tint);
+	color: var(--fg-primary);
+	flex: 0 0 auto;
+}
+
+.fg-jefe-bodega .fg-jb-link-text {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.fg-jefe-bodega .fg-jb-link-text span {
+	font-size: 0.82rem;
+	color: var(--fg-text-muted);
+}
+
+@media (max-width: 760px) {
+	.fg-jefe-bodega .fg-jb-links {
+		grid-template-columns: 1fr;
+	}
+
+	/* Standalone, the purchasing footer is fixed to the screen on a phone;
+	   embedded here it sticks to the bottom only while the table is in view,
+	   so it never covers the KPIs, the tab bar or the other tabs. */
+	.fg-jefe-bodega .cf2-embedded .cf2-footer {
+		position: sticky;
+		left: auto;
+		right: auto;
+		bottom: 6px;
+	}
+}
+

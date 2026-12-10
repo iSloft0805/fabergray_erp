@@ -1,5 +1,7 @@
 /* Centro de Faltantes y Compras -- Fase 1. Scoped under .fg-cf2 (and the
-   .cf2-dialog modals); shared tokens come from public/css/fg_shell.css. */
+   .cf2-dialog modals); shared tokens come from public/css/fg_shell.css.
+   Loaded on demand with the shared component (compras_faltantes_panel.js)
+   by /app/compras-faltantes and by Jefe de Bodega. */
 
 .fg-shell.fg-cf2 {
 	max-width: 1440px;
@@ -9,6 +11,27 @@
 .fg-cf2.fg-loading .cf2-body {
 	opacity: 0.6;
 	pointer-events: none;
+}
+
+/* "Ver faltante" on each row: the host's shortage detail (previous procedure) */
+.fg-cf2 .cf2-open-report {
+	appearance: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	margin-top: 6px;
+	padding: 2px 0;
+	border: 0;
+	background: none;
+	color: var(--fg-primary);
+	font-size: 0.76rem;
+	font-weight: 700;
+	cursor: pointer;
+	white-space: nowrap;
+}
+
+.fg-cf2 .cf2-open-report:hover {
+	text-decoration: underline;
 }
 
 /* Tabs ---------------------------------------------------------------- */

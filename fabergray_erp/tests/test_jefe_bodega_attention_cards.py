@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""Ajuste UI -- tarjetas "Requieren atención" (dashboard Jefe de Bodega):
+"""Ajuste UI -- tarjetas "Requieren atención" (dashboard Jefe de Bodega;
+the cards themselves were later replaced by the Gestión de faltantes table):
 api.jefe_bodega.get_open_shortage_reports() now returns the customer of the
 linked Sales Order (customer_name, falling back to customer) and the EXACT
 report date/time (reported_on -> "DD/MM/YYYY HH:mm", formatted server-side),
@@ -135,51 +136,16 @@ class TestJefeBodegaAttentionCards(IntegrationTestCase):
 		self.assertEqual(jefe_bodega.format_report_datetime("2026-09-28 14:32:59.123456"), "28/09/2026 14:32")
 		self.assertIsNone(jefe_bodega.format_report_datetime(None))
 
-	# -- UI (contrato estático; no hay runner JS en esta app) ---------------------
+	# -- UI ----------------------------------------------------------------------
+	# The "Requieren atención" cards were replaced (on request) by the Gestión
+	# de faltantes table embedded in Jefe de Bodega; their navigation contract
+	# lives in test_jefe_bodega_tabs_contract. This endpoint stays unchanged
+	# (above) for any other consumer.
 
-	@classmethod
-	def _card_js(cls):
+	def test_cards_were_replaced_by_the_shortage_table(self):
 		with open(os.path.join(_PAGE_DIR, "jefe_de_bodega.js"), encoding="utf-8") as f:
 			js = f.read()
-		start = js.index("\trender_shortage_card(r) {")
-		return js[start : js.index("\n\t}\n", start)]
-
-	def test_card_shows_escaped_customer_with_fallbacks(self):
-		card = self._card_js()
-		self.assertIn('const cliente = frappe.utils.escape_html(r.customer_name || r.customer || "—");', card)
-		self.assertIn('${__("Cliente")}: ${cliente}', card)
-
-	def test_card_shows_exact_report_date_not_relative_time(self):
-		card = self._card_js()
-		self.assertIn('frappe.utils.escape_html(r.reported_on_display || "—")', card)
-		self.assertIn('${__("Fecha reporte")}: ${fecha_reporte}', card)
-		self.assertNotIn("comment_when", card)
-		self.assertNotIn("modified", card)
-		self.assertNotIn("creation", card)
-
-	def test_card_order(self):
-		card = self._card_js()
-		order = [
-			"fg-shortage-card-title",
-			"${pedido}",
-			'__("Cliente")',
-			'__("Bodega")',
-			'__("Solicitado")',
-			'__("Motivo")',
-			'__("Reportado por")',
-			'__("Fecha reporte")',
-			'__(\n\t\t\t\t\t"VER FALTANTE"',
-		]
-		positions = [card.index(token) for token in order]
-		self.assertEqual(positions, sorted(positions))
-
-	def test_long_names_wrap_without_overflow(self):
-		with open(os.path.join(_PAGE_DIR, "jefe_de_bodega.css"), encoding="utf-8") as f:
-			css = f.read()
-		meta = re.search(r"\.fg-shortage-card-meta \{([^}]*)\}", css).group(1)
-		self.assertIn("overflow-wrap: anywhere", meta)
-		self.assertNotIn("text-overflow", meta)
-		self.assertNotIn("nowrap", meta)
-		footer_span = re.search(r"\.fg-shortage-card-footer span \{([^}]*)\}", css).group(1)
-		self.assertIn("flex-wrap: wrap", footer_span)
-		self.assertIn("overflow-wrap: anywhere", footer_span)
+		self.assertNotIn("render_shortage_card", js)
+		self.assertNotIn("fg-attention-grid", js)
+		# the previous detail/solution procedure is still reachable
+		self.assertIn("on_open_report: (reporte) => this.open_shortage_detail(reporte)", js)

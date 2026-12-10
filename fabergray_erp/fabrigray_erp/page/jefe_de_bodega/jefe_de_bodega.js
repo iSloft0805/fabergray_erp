@@ -31,14 +31,37 @@ frappe.pages["jefe-de-bodega"].on_page_load = function (wrapper) {
 // button while a request is in flight, exactly like page/clientes/
 // clientes.js's own dialogs already do; it is never the real security
 // boundary.
+//
+// Navigation (Centro de Faltantes): header + the five KPIs, then a
+// horizontal tab bar -- Gestión de faltantes (default) | Hojas de compras |
+// Pedidos | Inventario. The two purchasing tabs are the SAME shared
+// component as /app/compras-faltantes (public/js/compras_faltantes_panel.js),
+// mounted once and kept alive while switching tabs (selection, filters and
+// unsaved edits survive); each table row opens this page's own "VER
+// FALTANTE" detail (open_shortage_detail), so the previous procedure is one
+// click away. Interface only: no endpoint, permission or rule changed.
+const JB_TABS = [
+	{ key: "gestion", label: __("Gestión de faltantes"), icon: "triangle-alert" },
+	{ key: "hojas", label: __("Hojas de compras"), icon: "file-text" },
+	{ key: "pedidos", label: __("Pedidos"), icon: "clipboard-list" },
+	{ key: "inventario", label: __("Inventario"), icon: "package" },
+];
+const JB_PANEL_ASSETS = [
+	"/assets/fabergray_erp/js/compras_faltantes_panel.js",
+	"/assets/fabergray_erp/css/compras_faltantes_panel.css",
+];
+
 fabergray_erp.JefeDeBodega = class JefeDeBodega {
 	constructor(page) {
 		this.page = page;
 		this.method_prefix = "fabergray_erp.api.jefe_bodega.";
 		this.busy = false;
+		this.tab = "gestion";
 
 		this.$app = $('<div class="fg-shell fg-jefe-bodega">').appendTo(this.page.body);
 		this.render_shell();
+		this.render_layout();
+		this.mount_panel();
 		this.load_all();
 	}
 
@@ -49,20 +72,63 @@ fabergray_erp.JefeDeBodega = class JefeDeBodega {
 	load_all() {
 		this.set_busy(true);
 		this.render_skeleton();
+		if (this.panel) this.panel.refresh();
 		return Promise.all([
 			this.call("get_summary"),
-			this.call("get_open_shortage_reports"),
 			this.call("get_active_pick_lists"),
 			this.call("get_force_complete_without_stock"),
 		])
-			.then(([summary, shortage_reports, active_pick_lists, force_policy]) => {
+			.then(([summary, active_pick_lists, force_policy]) => {
 				this.summary = summary;
-				this.shortage_reports = shortage_reports;
 				this.active_pick_lists = active_pick_lists;
 				this.force_policy = force_policy;
 				this.render_body();
 			})
 			.finally(() => this.set_busy(false));
+	}
+
+	// Static layout, rendered once: only its parts are refreshed later, so
+	// the embedded purchasing component is never destroyed by a refresh.
+	render_layout() {
+		const tabs = JB_TABS.map(
+			(t) =>
+				`<button type="button" role="tab" class="cf2-tab ${t.key === this.tab ? "is-active" : ""}" data-tab="${t.key}" aria-selected="${t.key === this.tab}">${icon(t.icon)} <span>${t.label}</span></button>`
+		).join("");
+		this.$body.html(`
+			<div class="fg-jb-top"></div>
+			<nav class="fg-cf2 fg-jb-nav" aria-label="${__("Secciones de Jefe de Bodega")}"><div class="cf2-tabs" role="tablist">${tabs}</div></nav>
+			<div class="fg-jb-pane" data-pane="compras"></div>
+			<div class="fg-jb-pane" data-pane="pedidos" hidden></div>
+			<div class="fg-jb-pane" data-pane="inventario" hidden></div>
+			<div class="fg-jb-quick"></div>
+		`);
+		this.$top = this.$body.find(".fg-jb-top");
+		this.$body.find(".fg-jb-nav .cf2-tab").on("click", (e) => this.show_tab($(e.currentTarget).data("tab")));
+		this.show_tab(this.tab);
+	}
+
+	show_tab(tab) {
+		this.tab = tab;
+		this.$body.find(".fg-jb-nav .cf2-tab").each((_, el) => {
+			const on = $(el).data("tab") === tab;
+			$(el).toggleClass("is-active", on).attr("aria-selected", on);
+		});
+		const pane = tab === "gestion" || tab === "hojas" ? "compras" : tab;
+		this.$body.find(".fg-jb-pane").each((_, el) => {
+			el.hidden = $(el).data("pane") !== pane;
+		});
+		if (pane === "compras" && this.panel) this.panel.set_tab(tab);
+	}
+
+	mount_panel() {
+		frappe.require(JB_PANEL_ASSETS).then(() => {
+			this.panel = new fabergray_erp.ComprasFaltantes({
+				parent: this.$body.find('.fg-jb-pane[data-pane="compras"]'),
+				standalone: false,
+				tab: this.tab === "hojas" ? "hojas" : "gestion",
+				on_open_report: (reporte) => this.open_shortage_detail(reporte),
+			});
+		});
 	}
 
 	// -------------------------------------------------------------------
@@ -99,25 +165,20 @@ fabergray_erp.JefeDeBodega = class JefeDeBodega {
 	}
 
 	render_skeleton() {
-		this.$body.html(`
+		if (this.summary) return; // later refreshes keep the current numbers
+		this.$top.html(`
 			<div class="fg-skeleton-kpis">
 				<div class="fg-skeleton"></div><div class="fg-skeleton"></div><div class="fg-skeleton"></div>
 				<div class="fg-skeleton"></div><div class="fg-skeleton"></div>
-			</div>
-			<div class="fg-skeleton-cards">
-				<div class="fg-skeleton"></div><div class="fg-skeleton"></div><div class="fg-skeleton"></div>
 			</div>
 		`);
 	}
 
 	render_body() {
-		this.$body.html(`
-			${this.render_force_policy()}
-			${this.render_kpis()}
-			${this.render_attention_section()}
-			${this.render_active_section()}
-			${this.render_quick_actions()}
-		`);
+		this.$top.html(`${this.render_force_policy()}${this.render_kpis()}`);
+		this.$body.find('.fg-jb-pane[data-pane="pedidos"]').html(this.render_active_section());
+		this.$body.find('.fg-jb-pane[data-pane="inventario"]').html(this.render_inventory_section());
+		this.$body.find(".fg-jb-quick").html(this.render_quick_actions());
 		this.bind_events();
 	}
 
@@ -161,75 +222,8 @@ fabergray_erp.JefeDeBodega = class JefeDeBodega {
 		return `<div class="fg-kpis">${html}</div>`;
 	}
 
-	// -------------------------------------------------------------------
-	// Requieren atención -- open Reporte de Faltante cards.
-	// -------------------------------------------------------------------
-	render_attention_section() {
-		const reports = this.shortage_reports || [];
-		const cards = reports.length
-			? reports.map((r) => this.render_shortage_card(r)).join("")
-			: `<div class="fg-empty">${__("No hay reportes de faltante abiertos.")}</div>`;
-
-		return `
-			<div class="fg-section-head">
-				<div class="fg-section-title">${icon("triangle-alert", "fg-icon-sm")} ${__("Requieren atención")}</div>
-			</div>
-			<div class="fg-attention-grid">${cards}</div>
-		`;
-	}
-
-	render_shortage_card(r) {
-		const pedido = r.sales_order
-			? `${__("Pedido")} #${frappe.utils.escape_html(r.sales_order)}`
-			: __("Sin pedido asociado");
-		const motivo = r.shortage_reason ? frappe.utils.escape_html(r.shortage_reason) : "—";
-		const reportado_por = r.reported_by_fullname ? frappe.utils.escape_html(r.reported_by_fullname) : "—";
-		// Cliente del Sales Order vinculado (customer_name, si no customer) y
-		// fecha/hora exacta del reporte, ambos resueltos por el servidor
-		// (get_open_shortage_reports()) -- nunca un "hace X minutos" calculado
-		// con el reloj del navegador.
-		const cliente = frappe.utils.escape_html(r.customer_name || r.customer || "—");
-		const fecha_reporte = frappe.utils.escape_html(r.reported_on_display || "—");
-
-		return `
-			<div class="fg-shortage-card" data-name="${frappe.utils.escape_html(r.name)}">
-				<div class="fg-shortage-card-head">
-					<span class="fg-status-pill fg-status-pill--warn">${icon(
-						"triangle-alert",
-						"fg-icon-sm"
-					)} ${__("Faltante")}</span>
-				</div>
-				<div class="fg-shortage-card-title">${frappe.utils.escape_html(r.item_name)}</div>
-				<div class="fg-shortage-card-meta">${pedido}</div>
-				<div class="fg-shortage-card-meta fg-shortage-card-customer">${__("Cliente")}: ${cliente}</div>
-				<div class="fg-shortage-card-meta">${__("Bodega")}: ${frappe.utils.escape_html(r.warehouse || "—")}</div>
-				<div class="fg-shortage-card-qty">
-					<div class="fg-shortage-card-qty-col">
-						<div class="fg-shortage-card-qty-label">${__("Solicitado")}</div>
-						<div class="fg-shortage-card-qty-value">${format_qty(r.qty_solicitada)}</div>
-					</div>
-					<div class="fg-shortage-card-qty-col">
-						<div class="fg-shortage-card-qty-label">${__("Disponible")}</div>
-						<div class="fg-shortage-card-qty-value">${format_qty(r.qty_disponible)}</div>
-					</div>
-					<div class="fg-shortage-card-qty-col">
-						<div class="fg-shortage-card-qty-label">${__("Faltan")}</div>
-						<div class="fg-shortage-card-qty-value fg-shortage-card-qty-value--danger">${format_qty(
-							r.qty_faltante
-						)}</div>
-					</div>
-				</div>
-				<div class="fg-shortage-card-meta">${__("Motivo")}: ${motivo}</div>
-				<div class="fg-shortage-card-footer">
-					<span>${icon("user", "fg-icon-sm")} ${__("Reportado por")} ${reportado_por}</span>
-					<span class="fg-shortage-card-date">${icon("clock", "fg-icon-sm")} ${__("Fecha reporte")}: ${fecha_reporte}</span>
-				</div>
-				<button type="button" class="fg-btn fg-btn--outline-danger fg-shortage-card-btn">${__(
-					"VER FALTANTE"
-				)}</button>
-			</div>
-		`;
-	}
+	// "Requieren atención" cards were replaced by the Gestión de faltantes
+	// table (every row keeps "Ver faltante" -> open_shortage_detail()).
 
 	// -------------------------------------------------------------------
 	// Alistamientos activos.
@@ -283,6 +277,24 @@ fabergray_erp.JefeDeBodega = class JefeDeBodega {
 	}
 
 	// -------------------------------------------------------------------
+	// Inventario tab: entry points to the existing inventory Pages (never a
+	// second inventory module).
+	// -------------------------------------------------------------------
+	render_inventory_section() {
+		const card = (route, ico, title, text) => `
+			<button type="button" class="fg-jb-link-card" data-route="${route}">
+				<span class="fg-jb-link-icon">${icon(ico)}</span>
+				<span class="fg-jb-link-text"><strong>${title}</strong><span>${text}</span></span>
+				${icon("chevron-right", "fg-icon-sm")}
+			</button>`;
+		return `
+			<div class="fg-jb-links">
+				${card("inventario", "package", __("Inventario"), __("Existencias por producto y bodega, movimientos y ajustes."))}
+				${card("almacenes", "house", __("Almacenes"), __("Bodegas y su estructura."))}
+			</div>`;
+	}
+
+	// -------------------------------------------------------------------
 	// Accesos rápidos. Commit 22.9 -- Pick Lists/Reportes de Faltante/
 	// Almacenes now open their own visual modules (see bind_events() below)
 	// instead of a native List/Tree view; Inventario opens the existing
@@ -308,9 +320,6 @@ fabergray_erp.JefeDeBodega = class JefeDeBodega {
 				<button type="button" class="fg-btn fg-btn--solid-primary" data-quick="shortage_reports">${icon(
 					"triangle-alert"
 				)} ${__("Reportes de Faltante")}</button>
-				<button type="button" class="fg-btn fg-btn--solid-primary" data-quick="purchases">${icon(
-					"shopping-cart"
-				)} ${__("Compras de faltantes")}</button>
 				<button type="button" class="fg-btn fg-btn--ghost" data-quick="inventory">${icon(
 					"package"
 				)} ${__("Inventario")}</button>
@@ -387,11 +396,6 @@ fabergray_erp.JefeDeBodega = class JefeDeBodega {
 			frappe.set_route("centro-faltantes", { status: "Abierto" });
 		});
 
-		this.$body.find(".fg-shortage-card-btn").on("click", (e) => {
-			const name = $(e.currentTarget).closest(".fg-shortage-card").data("name");
-			this.open_shortage_detail(name);
-		});
-
 		this.$body.find(".fg-active-row-btn").on("click", (e) => {
 			const name = $(e.currentTarget).closest(".fg-active-row").data("name");
 			frappe.set_route("Form", "Pick List", name);
@@ -403,7 +407,7 @@ fabergray_erp.JefeDeBodega = class JefeDeBodega {
 		// (Commit 22.4/22.6), nunca un segundo módulo de inventario.
 		this.$body.find('[data-quick="pick_lists"]').on("click", () => frappe.set_route("jefe-pick-lists"));
 		this.$body.find('[data-quick="shortage_reports"]').on("click", () => frappe.set_route("centro-faltantes"));
-		this.$body.find('[data-quick="purchases"]').on("click", () => frappe.set_route("compras-faltantes"));
+		this.$body.find(".fg-jb-link-card").on("click", (e) => frappe.set_route($(e.currentTarget).data("route")));
 		this.$body.find('[data-quick="inventory"]').on("click", () => frappe.set_route("inventario"));
 		this.$body.find('[data-quick="warehouses"]').on("click", () => frappe.set_route("almacenes"));
 		// Hotfix "Reporte PDF de faltantes" -- read-only PDF report by period.
