@@ -35,7 +35,12 @@
   "proveedor_clave",
   "column_break_c",
   "valor_unitario_estimado",
-  "valor_total_estimado"
+  "valor_total_estimado",
+  "section_produccion",
+  "enviado_produccion_por",
+  "column_break_p",
+  "enviado_produccion_en",
+  "resultado_produccion"
  ],
  "fields": [
   {
@@ -54,7 +59,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Estado de compra",
-   "options": "Pendiente de gestionar\nPreparado para comprar\nPor comprar\nCompra parcial\nComprado\nNo conseguido\nPendiente de recepción\nRecibido parcialmente\nSolucionado",
+   "options": "Pendiente de gestionar\nPreparado para comprar\nPor comprar\nCompra parcial\nComprado\nNo conseguido\nEnviado a producción\nPendiente de recepción\nRecibido parcialmente\nSolucionado",
    "read_only": 1,
    "search_index": 1
   },
@@ -218,11 +223,42 @@
    "fieldtype": "Currency",
    "label": "Valor total estimado",
    "read_only": 1
+  },
+  {
+   "fieldname": "section_produccion",
+   "fieldtype": "Section Break",
+   "label": "Producción",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "enviado_produccion_por",
+   "fieldtype": "Data",
+   "label": "Enviado a producción por",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_p",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "enviado_produccion_en",
+   "fieldtype": "Datetime",
+   "label": "Enviado a producción en",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "resultado_produccion",
+   "fieldtype": "Small Text",
+   "label": "Resultado en Producción",
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 00:00:00.000000",
+ "modified": "2026-12-10 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Fabrigray ERP",
  "name": "Gestion Faltante",

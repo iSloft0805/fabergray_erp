@@ -691,3 +691,178 @@
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
 }
+
+/* -------------------------------------------------------------------- */
+/* SOLICITUDES DE BODEGA (one row per product, orders on demand)         */
+/* -------------------------------------------------------------------- */
+.fg-produccion .fg-prod-requests {
+	margin-bottom: 22px;
+}
+
+.fg-produccion .fg-prod-req-count {
+	color: var(--fg-text-muted);
+	font-size: 0.8rem;
+	font-weight: 700;
+}
+
+.fg-produccion .fg-prod-req-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.fg-produccion .fg-prod-req {
+	background: var(--fg-card);
+	border: 1px solid var(--fg-border);
+	border-left: 4px solid #7c3aed;
+	border-radius: var(--fg-radius-lg);
+	box-shadow: var(--fg-shadow-sm);
+	min-width: 0;
+}
+
+.fg-produccion .fg-prod-req.is-planned {
+	border-left-color: var(--fg-success);
+}
+
+.fg-produccion .fg-prod-req > summary {
+	list-style: none;
+	cursor: pointer;
+	display: grid;
+	grid-template-columns: minmax(0, 2.2fr) minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 1.3fr) auto;
+	align-items: center;
+	gap: 12px;
+	padding: 12px 16px;
+}
+
+.fg-produccion .fg-prod-req > summary::-webkit-details-marker {
+	display: none;
+}
+
+.fg-produccion .fg-prod-req-name {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.fg-produccion .fg-prod-req-name small,
+.fg-produccion .fg-prod-req-state small {
+	color: var(--fg-text-muted);
+	font-size: 0.74rem;
+}
+
+.fg-produccion .fg-prod-req-qty {
+	font-size: 1.1rem;
+	font-weight: 800;
+}
+
+.fg-produccion .fg-prod-req-meta {
+	color: var(--fg-text-muted);
+	font-size: 0.82rem;
+}
+
+.fg-produccion .fg-prod-req-state {
+	display: flex;
+	flex-direction: column;
+	font-weight: 700;
+	font-size: 0.82rem;
+	color: #6d28d9;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.fg-produccion .fg-prod-req.is-planned .fg-prod-req-state {
+	color: var(--fg-success-dark);
+}
+
+.fg-produccion .fg-prod-req-toggle {
+	color: var(--fg-primary);
+	font-size: 0.78rem;
+	font-weight: 700;
+	white-space: nowrap;
+}
+
+.fg-produccion .fg-prod-req[open] .fg-prod-req-toggle .fg-icon {
+	transform: rotate(180deg);
+}
+
+.fg-produccion .fg-prod-req-detail {
+	padding: 0 16px 14px;
+	overflow-x: auto;
+}
+
+.fg-produccion .fg-prod-req-detail table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 0.82rem;
+}
+
+.fg-produccion .fg-prod-req-detail th,
+.fg-produccion .fg-prod-req-detail td {
+	text-align: left;
+	padding: 6px 8px;
+	border-top: 1px solid var(--fg-border);
+}
+
+.fg-produccion .fg-prod-req-num {
+	white-space: nowrap;
+}
+
+.fg-produccion .fg-prod-req-pending {
+	color: #6d28d9;
+	font-weight: 700;
+}
+
+@media (max-width: 760px) {
+	.fg-produccion .fg-prod-req > summary {
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 6px 10px;
+	}
+
+	.fg-produccion .fg-prod-req-meta,
+	.fg-produccion .fg-prod-req-state {
+		grid-column: 1 / -1;
+	}
+
+	.fg-produccion .fg-prod-req-toggle {
+		grid-column: 1 / -1;
+	}
+
+	/* each order as a compact stacked row (no sideways scroll) */
+	.fg-produccion .fg-prod-req-detail thead {
+		display: none;
+	}
+
+	.fg-produccion .fg-prod-req-detail tr {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 2px 10px;
+		padding: 8px 0;
+		border-top: 1px solid var(--fg-border);
+	}
+
+	.fg-produccion .fg-prod-req-detail td {
+		border: 0;
+		padding: 0;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.fg-produccion .fg-prod-req-detail .fg-prod-req-order {
+		font-weight: 700;
+	}
+
+	.fg-produccion .fg-prod-req-detail .fg-prod-req-client,
+	.fg-produccion .fg-prod-req-detail .fg-prod-req-date {
+		grid-column: 1;
+		color: var(--fg-text-muted);
+	}
+
+	.fg-produccion .fg-prod-req-detail td:last-child {
+		grid-column: 2;
+		grid-row: 2 / span 2;
+		align-self: center;
+		text-align: right;
+	}
+}
+

@@ -343,6 +343,18 @@ def _origin_by_order(work_orders, company):
 
 
 @frappe.whitelist(methods=["GET"])
+def get_warehouse_requests():
+	"""SOLICITUDES DE BODEGA: what Jefe de Bodega sent to production from
+	Gestión de faltantes (LÍQUIDOS), with or without BOM / Work Order, one
+	row per product + unit with its orders (read only, company-scoped; the
+	rows come from compras_faltantes_service, the same rules Bodega uses)."""
+	from fabergray_erp import compras_faltantes_service
+
+	_require_production_access()
+	return compras_faltantes_service.production_requests(_company())
+
+
+@frappe.whitelist(methods=["GET"])
 def get_production_dashboard():
 	"""The four KPIs, aggregated server-side over the company's whole
 	population (never over the cards the UI happens to have loaded).

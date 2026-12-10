@@ -5,7 +5,8 @@ Thin whitelisted wrappers over fabergray_erp.compras_faltantes_service:
 role check first (frappe.only_for -- Jefe de Bodega / System Manager),
 then the service. Write endpoints are POST-only and run inside the same
 bounded deadlock retry Recorridos/Cartera already use. Nothing here moves
-stock or closes a shortage.
+stock or closes a shortage (enviar_a_produccion may create the native Work
+Order through production_service: projections only, never stock or GL).
 
 Reading a sheet (VER / IMPRIMIR / PDF) is also open to the buyer assigned
 to it (Comprador): frappe.get_doc + check_permission("read"), which applies
@@ -70,6 +71,20 @@ def get_proveedores_sugeridos(txt=None):
 def guardar_plan(rows):
 	svc._require_manager()
 	return _tx(svc.save_plan, _list_arg(rows))
+
+
+@frappe.whitelist(methods=["POST"])
+def enviar_a_produccion(gestiones):
+	"""LÍQUIDOS: send one or many shortages to Producción (existing routing:
+	Work Order only for products set up to be manufactured; never moves stock)."""
+	svc._require_manager()
+	return _tx(svc.send_to_production, _list_arg(gestiones))
+
+
+@frappe.whitelist(methods=["POST"])
+def devolver_a_compra(gestiones, motivo=None):
+	svc._require_manager()
+	return _tx(svc.return_to_purchase, _list_arg(gestiones), motivo)
 
 
 @frappe.whitelist()

@@ -33,6 +33,13 @@ const CF_VIEWS = [
 	{ key: "solucionados", label: __("Solucionados") },
 ];
 const CF_SHEET_STATES = ["", "Por comprar", "En compra", "Cerrada", "Anulada"];
+// Two big areas (server rule: first word of the product name). VARIOS is
+// the purchase table as published; LÍQUIDOS adds ENVIAR A PRODUCCIÓN.
+const CF_AREAS = [
+	{ key: "liquidos", label: __("LÍQUIDOS"), icon: "droplet", help: __("Cuñetes, galones, litros, botellas, envases, muestras y esencias") },
+	{ key: "varios", label: __("VARIOS"), icon: "package", help: __("Todo lo demás: se compra") },
+];
+const CF_VIEW_PRODUCCION = { key: "produccion", label: __("En producción") };
 const CF_STATE_MOD = {
 	"Pendiente de gestionar": "pend",
 	"Preparado para comprar": "prep",
@@ -40,6 +47,7 @@ const CF_STATE_MOD = {
 	"Compra parcial": "warn",
 	Comprado: "ok",
 	"No conseguido": "danger",
+	"Enviado a producción": "prod",
 	"Pendiente de recepción": "warn",
 	"Recibido parcialmente": "warn",
 	Solucionado: "ok",
@@ -62,13 +70,15 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 		this.opts = Object.assign({ standalone: true, tab: "gestion", on_open_report: null }, opts || {});
 		if (this.opts.show_kpis == null) this.opts.show_kpis = this.opts.standalone;
 		this.tab = this.opts.tab === "hojas" ? "hojas" : "gestion";
-		this.filters = { view: "por_gestionar", txt: "", desde: "", hasta: "", proveedor: "", estado: "" };
+		this.filters = { area: "liquidos", view: "por_gestionar", txt: "", desde: "", hasta: "", proveedor: "", estado: "" };
 		// Grouped by product by default; the toggle shows them one by one.
 		this.agrupar = true;
 		this.list_page = 1;
 		this.page_length = 20;
 		this.data = { total: 0, rows: [], groups: null };
-		this.selection = new Map(); // gestion name -> valor_total_estimado
+		// gestion name -> { total, compra, produccion }: one selection serves
+		// GENERAR HOJA DE COMPRAS (compra) and ENVIAR A PRODUCCIÓN (produccion).
+		this.selection = new Map();
 		this.sheet_filters = { estado: "", txt: "", desde: "", hasta: "" };
 		this.sheet_page = 1;
 		this.sheets = { total: 0, rows: [] };
@@ -195,13 +205,26 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 				<div class="fg-kpi-number">${money(s.presupuesto_preparado)}</div>
 				<div class="fg-kpi-label">${__("Presupuesto preparado")}</div>
 			</div>`;
-		const views = CF_VIEWS.map(
+		const liquidos = this.filters.area === "liquidos";
+		const por_area = s.por_area || {};
+		const areas = CF_AREAS.map(
+			(a) => `
+				<button type="button" role="tab" class="cf2-area cf2-area--${a.key} ${this.filters.area === a.key ? "is-active" : ""}" data-area="${a.key}" aria-selected="${this.filters.area === a.key}">
+					<span class="cf2-area-icon">${icon(a.icon)}</span>
+					<span class="cf2-area-text"><strong>${a.label}</strong><small>${a.help}</small></span>
+					<span class="cf2-area-count" title="${__("Por gestionar")}">${cint(por_area[a.key])}</span>
+				</button>`
+		).join("");
+		const views = CF_VIEWS.concat(liquidos ? [CF_VIEW_PRODUCCION] : []).map(
 			(v) =>
-				`<button type="button" class="cf2-chip ${this.filters.view === v.key ? "is-active" : ""}" data-view="${v.key}">${v.label}</button>`
+				`<button type="button" class="cf2-chip ${this.filters.view === v.key ? "is-active" : ""}" data-view="${v.key}">${v.label}${
+					v.key === "produccion" && cint(s.en_produccion) ? ` <b class="cf2-chip-count">${cint(s.en_produccion)}</b>` : ""
+				}</button>`
 		).join("");
 		this.$body.html(`
 			${this.opts.show_kpis ? `<div class="fg-kpis cf2-kpis">${kpi_html}${budget_kpi}</div>` : ""}
-			<div class="cf2-card">
+			<div class="cf2-areas" role="tablist" aria-label="${__("Área de faltantes")}">${areas}</div>
+			<div class="cf2-card cf2-card--${this.filters.area}">
 				<div class="cf2-toolbar">
 					<div class="cf2-chips">${views}</div>
 					<label class="cf2-toggle"><input type="checkbox" class="cf2-agrupar" ${this.agrupar ? "checked" : ""}>
@@ -231,6 +254,7 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 				<div class="cf2-footer-actions">
 					<button type="button" class="fg-btn fg-btn--ghost cf2-select-all">${icon("list-checks", "fg-icon-sm")} <span class="cf2-long">${__("Seleccionar todos los preparados")}</span><span class="cf2-short">${__("Todos los preparados")}</span></button>
 					<button type="button" class="fg-btn fg-btn--ghost cf2-select-none">${__("Limpiar selección")}</button>
+					${liquidos ? `<button type="button" class="fg-btn cf2-btn-prod cf2-to-prod-selected"></button>` : ""}
 					<button type="button" class="fg-btn fg-btn--solid-primary cf2-generate"></button>
 				</div>
 			</div>
@@ -266,7 +290,7 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 
 	render_row_html(r, child) {
 		const checked = this.selection.has(r.name) ? "checked" : "";
-		const disabled = r.seleccionable ? "" : "disabled";
+		const disabled = selectable_row(r) ? "" : "disabled";
 		const inputs = r.editable
 			? `<td class="cf2-c-prov" data-label="${__("Proveedor")}"><input type="text" class="cf2-input cf2-edit" data-col="prov" maxlength="140"
 					list="cf2-prov-list" value="${esc(r.proveedor_texto)}" placeholder="${__("Escribir proveedor…")}" autocomplete="off"></td>
@@ -275,6 +299,12 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 			: `<td class="cf2-c-prov" data-label="${__("Proveedor")}">${esc(r.proveedor_texto) || "—"}</td>
 				<td class="cf2-c-val cf2-num" data-label="${__("Valor unitario")}">${r.valor_unitario_estimado ? money(r.valor_unitario_estimado) : "—"}</td>`;
 		const state_note = r.motivo && !r.seleccionable && !r.editable ? `<div class="cf2-note">${esc(r.motivo)}</div>` : "";
+		const prod_actions = r.produccion
+			? `<button type="button" class="cf2-row-action cf2-to-prod" data-name="${esc(r.name)}">${icon("factory", "fg-icon-sm")} ${__("ENVIAR A PRODUCCIÓN")}</button>`
+			: r.devolver_compra
+			? `<button type="button" class="cf2-row-action cf2-to-buy" data-name="${esc(r.name)}">${icon("shopping-cart", "fg-icon-sm")} ${__("DEVOLVER A COMPRA")}</button>`
+			: "";
+		const prod_note = r.enviado_produccion_label ? `<div class="cf2-note">${__("Enviado por {0}", [esc(r.enviado_produccion_label)])}</div>` : "";
 		const open_report =
 			this.opts.on_open_report && r.reporte
 				? `<button type="button" class="cf2-open-report" data-reporte="${esc(r.reporte)}" title="${__("Ver detalle y solucionar con el procedimiento de Bodega")}">${icon("eye", "fg-icon-sm")} ${__("Ver faltante")}</button>`
@@ -291,13 +321,14 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 				<td class="cf2-c-num cf2-num" data-label="${__("Cant. faltante")}"><strong>${qty(r.qty_pendiente)}</strong> <span class="cf2-uom">${esc(r.stock_uom || "")}</span></td>
 				${inputs}
 				<td class="cf2-c-num cf2-num cf2-total" data-label="${__("Total")}">${r.valor_total_estimado ? money(r.valor_total_estimado) : "—"}</td>
-				<td class="cf2-c-state" data-label="${__("Estado")}">${pill(r.estado_compra)}${state_note}<span class="cf2-save-state"></span>${open_report}</td>
+				<td class="cf2-c-state" data-label="${__("Estado")}">${pill(r.estado_compra)}${state_note}${prod_note}<span class="cf2-save-state"></span>${prod_actions}${open_report}</td>
 			</tr>`;
 	}
 
 	render_group_html(g) {
-		const selectable = g.rows.filter((r) => r.seleccionable);
+		const selectable = g.rows.filter(selectable_row);
 		const all_selected = selectable.length && selectable.every((r) => this.selection.has(r.name));
+		const producible = g.rows.filter((r) => r.produccion).length;
 		const editable = g.rows.some((r) => r.editable);
 		const prov_value = g.proveedor_texto == null ? "" : g.proveedor_texto;
 		const val_value = g.valor_unitario_estimado ? money_plain(g.valor_unitario_estimado) : "";
@@ -316,7 +347,11 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 				<td class="cf2-c-num cf2-num" data-label="${__("Cant. total")}"><strong>${qty(g.qty_pendiente)}</strong> <span class="cf2-uom">${esc(g.stock_uom || "")}</span></td>
 				${inputs}
 				<td class="cf2-c-num cf2-num cf2-total" data-label="${__("Total")}">${g.valor_total_estimado ? money(g.valor_total_estimado) : "—"}</td>
-				<td class="cf2-c-state"><span class="cf2-save-state"></span></td>
+				<td class="cf2-c-state"><span class="cf2-save-state"></span>${
+					producible
+						? `<button type="button" class="cf2-row-action cf2-to-prod" data-group="${esc(g.key)}">${icon("factory", "fg-icon-sm")} ${__("ENVIAR A PRODUCCIÓN")}${producible > 1 ? ` (${producible})` : ""}</button>`
+						: ""
+				}</td>
 			</tr>`;
 		return head + g.rows.map((r) => this.render_row_html(r, true)).join("");
 	}
@@ -344,6 +379,30 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 			this.list_page = 1;
 			this.load_gestion();
 		});
+		$b.find(".cf2-area").on("click", (e) => {
+			const area = $(e.currentTarget).data("area");
+			if (area === this.filters.area) return;
+			this.filters.area = area;
+			if (area !== "liquidos" && this.filters.view === "produccion") this.filters.view = "por_gestionar";
+			// a selection never mixes the two areas (each has its own actions)
+			this.selection.clear();
+			this.list_page = 1;
+			this.load_gestion();
+		});
+		$b.find(".cf2-to-prod").on("click", (e) => {
+			const $btn = $(e.currentTarget);
+			const key = $btn.data("group");
+			const rows = key
+				? ((this.data.groups || []).find((g) => g.key === key) || { rows: [] }).rows.filter((r) => r.produccion)
+				: [this.find_row($btn.data("name"))].filter((r) => r && r.produccion);
+			this.send_to_production(rows.map((r) => r.name));
+		});
+		$b.find(".cf2-to-prod-selected").on("click", () => {
+			const names = [];
+			this.selection.forEach((v, name) => v.produccion && names.push(name));
+			this.send_to_production(names);
+		});
+		$b.find(".cf2-to-buy").on("click", (e) => this.return_to_purchase($(e.currentTarget).data("name")));
 		$b.find(".cf2-agrupar").on("change", (e) => {
 			this.agrupar = e.currentTarget.checked;
 			this.list_page = 1;
@@ -374,7 +433,7 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 		});
 		$b.find(".cf2-f-desde, .cf2-f-hasta").on("change", apply);
 		$b.find(".cf2-clear").on("click", () => {
-			this.filters = { view: this.filters.view, txt: "", desde: "", hasta: "", proveedor: "", estado: "" };
+			this.filters = { area: this.filters.area, view: this.filters.view, txt: "", desde: "", hasta: "", proveedor: "", estado: "" };
 			this.list_page = 1;
 			this.load_gestion();
 		});
@@ -396,7 +455,7 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 		$b.find(".cf2-sel").on("change", (e) => {
 			const name = $(e.currentTarget).closest("tr").data("name");
 			const row = this.find_row(name);
-			if (e.currentTarget.checked && row) this.selection.set(name, flt(row.valor_total_estimado));
+			if (e.currentTarget.checked && row) this.selection.set(name, sel_value(row));
 			else this.selection.delete(name);
 			this.sync_group_checks();
 			this.update_footer();
@@ -406,16 +465,16 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 			const group = (this.data.groups || []).find((g) => g.key === key);
 			if (!group) return;
 			group.rows.forEach((r) => {
-				if (!r.seleccionable) return;
-				if (e.currentTarget.checked) this.selection.set(r.name, flt(r.valor_total_estimado));
+				if (!selectable_row(r)) return;
+				if (e.currentTarget.checked) this.selection.set(r.name, sel_value(r));
 				else this.selection.delete(r.name);
 			});
 			this.refresh_checks();
 		});
 		$b.find(".cf2-sel-page").on("change", (e) => {
 			this.visible_rows().forEach((r) => {
-				if (!r.seleccionable) return;
-				if (e.currentTarget.checked) this.selection.set(r.name, flt(r.valor_total_estimado));
+				if (!selectable_row(r)) return;
+				if (e.currentTarget.checked) this.selection.set(r.name, sel_value(r));
 				else this.selection.delete(r.name);
 			});
 			this.refresh_checks();
@@ -466,31 +525,35 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 
 	sync_group_checks() {
 		(this.data.groups || []).forEach((g) => {
-			const sel = g.rows.filter((r) => r.seleccionable);
+			const sel = g.rows.filter(selectable_row);
 			const all = sel.length && sel.every((r) => this.selection.has(r.name));
 			this.$body.find(`tr[data-group="${css_escape(g.key)}"] .cf2-sel-group`).prop("checked", !!all);
 		});
-		const visible = this.visible_rows().filter((r) => r.seleccionable);
+		const visible = this.visible_rows().filter(selectable_row);
 		this.$body.find(".cf2-sel-page").prop("checked", visible.length && visible.every((r) => this.selection.has(r.name)));
 	}
 
 	update_footer() {
 		const n = this.selection.size;
-		let budget = 0;
-		this.selection.forEach((v) => (budget += flt(v)));
+		const t = selection_totals(this.selection);
 		this.$body.find(".cf2-sel-count").text(n === 1 ? __("1 faltante seleccionado") : __("{0} faltantes seleccionados", [n]));
-		this.$body.find(".cf2-sel-budget").text(`${__("Presupuesto")}: ${money(budget)}`);
+		this.$body.find(".cf2-sel-budget").text(`${__("Presupuesto")}: ${money(t.budget)}`);
 		this.$body
 			.find(".cf2-generate")
-			.html(`${icon("file-plus", "fg-icon-sm")} ${__("GENERAR HOJA DE COMPRAS")} (${n} · ${money(budget)})`)
-			.prop("disabled", n === 0)
-			.attr("title", n ? "" : __("Selecciona faltantes con proveedor y valor unitario."));
+			.html(`${icon("file-plus", "fg-icon-sm")} ${__("GENERAR HOJA DE COMPRAS")} (${t.compra} · ${money(t.budget)})`)
+			.prop("disabled", t.compra === 0)
+			.attr("title", t.compra ? "" : __("Selecciona faltantes con proveedor y valor unitario."));
+		this.$body
+			.find(".cf2-to-prod-selected")
+			.html(`${icon("factory", "fg-icon-sm")} ${__("ENVIAR A PRODUCCIÓN")} (${t.produccion})`)
+			.prop("disabled", t.produccion === 0)
+			.attr("title", t.produccion ? "" : __("Selecciona líquidos por gestionar (no necesitan proveedor ni precio)."));
 		this.$body.find(".cf2-footer").toggleClass("has-selection", n > 0);
 	}
 
 	select_all_prepared() {
 		this.call("get_seleccionables", { filters: this.filters }).then((r) => {
-			(r.items || []).forEach((it) => this.selection.set(it.name, flt(it.total)));
+			(r.items || []).forEach((it) => this.selection.set(it.name, { total: flt(it.total), compra: true, produccion: this.filters.area === "liquidos" }));
 			this.refresh_checks();
 			frappe.show_alert({
 				message: __("{0} faltantes preparados seleccionados", [(r.items || []).length]),
@@ -609,12 +672,12 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 		$tr.find(".cf2-total").html(row.valor_total_estimado ? money(row.valor_total_estimado) : "—");
 		$tr.find(".cf2-c-state .cf2-pill, .cf2-c-state .cf2-note").remove();
 		$tr.find(".cf2-c-state").prepend(pill(row.estado_compra) + (row.motivo && !row.seleccionable && !row.editable ? `<div class="cf2-note">${esc(row.motivo)}</div>` : ""));
-		const $sel = $tr.find(".cf2-sel").prop("disabled", !row.seleccionable);
-		if (!row.seleccionable) {
+		const $sel = $tr.find(".cf2-sel").prop("disabled", !selectable_row(row));
+		if (!selectable_row(row)) {
 			$sel.prop("checked", false);
 			this.selection.delete(row.name);
 		} else if (this.selection.has(row.name)) {
-			this.selection.set(row.name, flt(row.valor_total_estimado));
+			this.selection.set(row.name, sel_value(row));
 		}
 		if ($tr.hasClass("cf2-row--child")) {
 			$tr.find('.cf2-edit[data-col="prov"]').val(row.proveedor_texto).each((_, el) => (el.dataset.original = el.value));
@@ -631,7 +694,7 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 		g.valor_total_estimado = g.rows.reduce((a, r) => a + flt(r.valor_total_estimado), 0);
 		const $tr = this.$body.find(`tr[data-group="${css_escape(key)}"]`);
 		$tr.find(".cf2-total").html(g.valor_total_estimado ? money(g.valor_total_estimado) : "—");
-		$tr.find(".cf2-sel-group").prop("disabled", !g.rows.some((r) => r.seleccionable));
+		$tr.find(".cf2-sel-group").prop("disabled", !g.rows.some(selectable_row));
 	}
 
 	update_kpis() {
@@ -648,13 +711,120 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 	}
 
 	// ------------------------------------------------------------------
+	// LÍQUIDOS -> Producción (server: production_service.route_shortage)
+	// ------------------------------------------------------------------
+	send_to_production(names) {
+		names = (names || []).filter(Boolean);
+		if (!names.length || this._sending) return;
+		const dialog = new frappe.ui.Dialog({
+			title: __("Enviar a producción"),
+			fields: [
+				{
+					fieldtype: "HTML",
+					fieldname: "resumen",
+					options: `<div class="cf2-gen-summary"><div><span>${__("Faltantes")}</span><strong>${names.length}</strong></div></div>
+						<div class="cf2-gen-note">${__(
+							"Salen de la lista de compra. Si el producto tiene lista de materiales se crea o reutiliza su Orden de Trabajo; si no, queda marcado para Producción. No se mueve inventario ni contabilidad."
+						)}</div>`,
+				},
+			],
+			primary_action_label: __("Enviar a producción"),
+			primary_action: () => {
+				if (this._sending) return;
+				this._sending = true;
+				dialog.get_primary_btn().prop("disabled", true);
+				this.call("enviar_a_produccion", { gestiones: names }, { freeze: true, freeze_message: __("Enviando a producción…") })
+					.then((res) => {
+						dialog.hide();
+						(res.results || []).forEach((r) => r.ok && this.selection.delete(r.name));
+						this.load_gestion();
+						this.show_production_result(res);
+					})
+					.catch(() => this.load_gestion())
+					.finally(() => {
+						this._sending = false;
+						dialog.get_primary_btn().prop("disabled", false);
+					});
+			},
+			secondary_action_label: __("Cancelar"),
+			secondary_action: () => dialog.hide(),
+		});
+		dialog.$wrapper.addClass("cf2-dialog");
+		dress_dialog_button(dialog.get_primary_btn(), "factory");
+		dialog.show();
+	}
+
+	show_production_result(res) {
+		const rows = (res.results || [])
+			.map(
+				(r) => `<tr class="${r.ok ? "" : "is-error"}">
+					<td>${esc(r.item_name || r.name)}<div class="cf2-sub">${esc(r.customer_name || "")}${r.commercial_name ? " · #" + esc(r.commercial_name) : ""}</div></td>
+					<td>${r.ok ? pill("Enviado a producción") : `<span class="cf2-pill cf2-pill--danger">${__("No enviado")}</span>`}</td>
+					<td>${esc(r.message || "")}</td>
+				</tr>`
+			)
+			.join("");
+		const dialog = new frappe.ui.Dialog({
+			title: __("Enviados a producción: {0}", [cint(res.enviados)]),
+			size: "large",
+			fields: [
+				{
+					fieldtype: "HTML",
+					fieldname: "body",
+					options: `<div class="cf2-gen-summary">
+							<div><span>${__("Enviados")}</span><strong>${cint(res.enviados)}</strong></div>
+							<div><span>${__("Con orden de trabajo")}</span><strong>${cint(res.con_orden)}</strong></div>
+							<div><span>${__("No enviados")}</span><strong>${cint(res.errores)}</strong></div>
+						</div>
+						<div class="cf2-table-wrap"><table class="cf2-table cf2-result-table"><thead><tr><th>${__("Producto")}</th><th>${__("Estado")}</th><th>${__("Resultado")}</th></tr></thead><tbody>${rows}</tbody></table></div>`,
+				},
+			],
+		});
+		dialog.$wrapper.addClass("cf2-dialog");
+		dialog.show();
+	}
+
+	return_to_purchase(name) {
+		const row = this.find_row(name);
+		if (!row) return;
+		const dialog = new frappe.ui.Dialog({
+			title: __("Devolver a compra"),
+			fields: [
+				{
+					fieldtype: "HTML",
+					options: `<div class="cf2-gen-note">${__("{0} vuelve a la lista de compra con su proveedor y valor, para comprarlo afuera.", [`<strong>${esc(row.item_name)}</strong>`])}</div>`,
+				},
+				{ fieldtype: "Small Text", fieldname: "motivo", label: __("Motivo (opcional)") },
+			],
+			primary_action_label: __("Devolver a compra"),
+			primary_action: (v) => {
+				dialog.get_primary_btn().prop("disabled", true);
+				this.call("devolver_a_compra", { gestiones: [name], motivo: v.motivo || "" })
+					.then((res) => {
+						dialog.hide();
+						if ((res.errors || []).length) frappe.show_alert({ message: res.errors[0].message, indicator: "orange" });
+						else frappe.show_alert({ message: __("Devuelto a compra"), indicator: "green" });
+						this.load_gestion();
+					})
+					.finally(() => dialog.get_primary_btn().prop("disabled", false));
+			},
+		});
+		dialog.$wrapper.addClass("cf2-dialog");
+		dress_dialog_button(dialog.get_primary_btn(), "shopping-cart");
+		dialog.show();
+	}
+
+	// ------------------------------------------------------------------
 	// Generate
 	// ------------------------------------------------------------------
 	open_generate_dialog() {
 		if (!this.selection.size || this._generating) return;
-		const names = Array.from(this.selection.keys());
-		let budget = 0;
-		this.selection.forEach((v) => (budget += flt(v)));
+		// only the purchase-ready ones go on a sheet (a LÍQUIDOS selection may
+		// also hold shortages to send to Producción)
+		const names = [];
+		this.selection.forEach((v, name) => v.compra && names.push(name));
+		if (!names.length) return;
+		const budget = selection_totals(this.selection).budget;
 		const request_id = `hc-${frappe.session.user}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 		this.call("get_compradores").then((buyers) => {
 			const options = [{ value: "", label: __("Sin asignar (asignar después)") }].concat(
@@ -687,7 +857,7 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 					)
 						.then((res) => {
 							dialog.hide();
-							this.selection.clear();
+							names.forEach((n) => this.selection.delete(n));
 							this.load_gestion();
 							this.show_generated(res);
 						})
@@ -1010,6 +1180,28 @@ function sheet_buttons_html(hoja, compact, mini, no_view) {
 		<button type="button" class="${cls}" data-sheet-action="imprimir" data-hoja="${h}" title="${__("Imprimir")}">${icon("printer", "fg-icon-sm")}${label(__("IMPRIMIR"))}</button>
 		<button type="button" class="${cls}" data-sheet-action="pdf" data-hoja="${h}" title="${__("Descargar PDF")}">${icon("download", "fg-icon-sm")}${label(__("DESCARGAR PDF"))}</button>
 		<button type="button" class="${cls}" data-sheet-action="compartir" data-hoja="${h}" title="${__("Compartir")}">${icon("share-2", "fg-icon-sm")}${label(__("COMPARTIR"))}</button>`;
+}
+
+// A row can be selected to buy (supplier + price) or, in LÍQUIDOS, to send
+// to Producción (no supplier / price needed).
+function selectable_row(r) {
+	return !!(r && (r.seleccionable || r.produccion));
+}
+
+function sel_value(r) {
+	return { total: flt(r.valor_total_estimado), compra: !!r.seleccionable, produccion: !!r.produccion };
+}
+
+function selection_totals(selection) {
+	const t = { budget: 0, compra: 0, produccion: 0 };
+	selection.forEach((v) => {
+		if (v.compra) {
+			t.compra += 1;
+			t.budget += flt(v.total);
+		}
+		if (v.produccion) t.produccion += 1;
+	});
+	return t;
 }
 
 function date_html(label) {

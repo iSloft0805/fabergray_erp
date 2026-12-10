@@ -57,6 +57,7 @@ ESTADO_POR_COMPRAR = "Por comprar"
 ESTADO_COMPRA_PARCIAL = "Compra parcial"
 ESTADO_COMPRADO = "Comprado"
 ESTADO_NO_CONSEGUIDO = "No conseguido"
+ESTADO_PRODUCCION = "Enviado a producción"
 ESTADO_PEND_RECEPCION = "Pendiente de recepción"
 ESTADO_RECIBIDO_PARCIAL = "Recibido parcialmente"
 ESTADO_SOLUCIONADO = "Solucionado"
@@ -67,12 +68,35 @@ ESTADOS_COMPRA = (
 	ESTADO_COMPRA_PARCIAL,
 	ESTADO_COMPRADO,
 	ESTADO_NO_CONSEGUIDO,
+	ESTADO_PRODUCCION,
 	ESTADO_PEND_RECEPCION,
 	ESTADO_RECIBIDO_PARCIAL,
 	ESTADO_SOLUCIONADO,
 )
 #: States in which the Jefe de Bodega may still edit supplier/cost.
 ESTADOS_EDITABLES = (ESTADO_PENDIENTE, ESTADO_PREPARADO, ESTADO_NO_CONSEGUIDO)
+
+# ---------------------------------------------------------------------------
+# Areas: LÍQUIDOS / VARIOS. No Item Group / UOM marks a liquid on this site
+# (2.756 products share "Fabrigray" + "Unidad"), so the rule is the FIRST
+# word of the product name (approved): cuñete, galón, litro, botella,
+# envase, muestra, esencia (singular or plural; "PROMO GALÓN ..." too).
+# The SQL (filter) and Python (row label) patterns are the same rule --
+# test_compras_faltantes_areas checks they agree on every real product.
+# ---------------------------------------------------------------------------
+AREA_LIQUIDOS = "liquidos"
+AREA_VARIOS = "varios"
+AREAS = (AREA_LIQUIDOS, AREA_VARIOS)
+AREA_LIQUIDOS_SQL = (
+	r"^(PROMO[[:space:]]+)?(CU.ETES?|GAL.N(ES)?|LITROS?|BOTELLAS?|ENVASES?|MUESTRAS?|ESENCIAS?)([^[:alnum:]]|$)"
+)
+_AREA_LIQUIDOS_RE = re.compile(
+	r"^(PROMO\s+)?(CU.ETES?|GAL.N(ES)?|LITROS?|BOTELLAS?|ENVASES?|MUESTRAS?|ESENCIAS?)(\W|$)"
+)
+
+
+def area_of(item_name):
+	return AREA_LIQUIDOS if _AREA_LIQUIDOS_RE.search((item_name or "").strip().upper()) else AREA_VARIOS
 
 SOLUCION_OTRA_VIA = "Otra vía"
 
@@ -382,7 +406,8 @@ VIEW_POR_GESTIONAR = "por_gestionar"
 VIEW_EN_HOJA = "en_hoja"
 VIEW_ACTIVOS = "activos"
 VIEW_SOLUCIONADOS = "solucionados"
-VIEWS = (VIEW_POR_GESTIONAR, VIEW_EN_HOJA, VIEW_ACTIVOS, VIEW_SOLUCIONADOS)
+VIEW_PRODUCCION = "produccion"
+VIEWS = (VIEW_POR_GESTIONAR, VIEW_EN_HOJA, VIEW_ACTIVOS, VIEW_SOLUCIONADOS, VIEW_PRODUCCION)
 
 
 def _where(filters, params):
@@ -402,6 +427,17 @@ def _where(filters, params):
 		clauses.append("r.status != 'Resuelto'")
 	elif view == VIEW_SOLUCIONADOS:
 		clauses.append("r.status = 'Resuelto'")
+	elif view == VIEW_PRODUCCION:
+		clauses.append("r.status != 'Resuelto'")
+		clauses.append("g.estado_compra = %(en_produccion)s")
+		params["en_produccion"] = ESTADO_PRODUCCION
+
+	area = filters.get("area")
+	if area in AREAS:
+		clauses.append(
+			"UPPER(TRIM(g.item_name)) " + ("REGEXP" if area == AREA_LIQUIDOS else "NOT REGEXP") + " %(area_re)s"
+		)
+		params["area_re"] = AREA_LIQUIDOS_SQL
 
 	estado = filters.get("estado")
 	if estado in ESTADOS_COMPRA:
@@ -453,7 +489,8 @@ _ROW_FIELDS = """
 	g.name, g.reporte, g.item_code, g.item_name, g.stock_uom, g.qty_faltante,
 	g.sales_order, g.commercial_name, g.customer_name, g.reported_on,
 	g.proveedor_texto, g.proveedor_clave, g.valor_unitario_estimado, g.estado_compra,
-	g.hoja_activa, g.modified, r.status AS report_status, r.work_order
+	g.hoja_activa, g.modified, r.status AS report_status, r.work_order,
+	g.enviado_produccion_por, g.enviado_produccion_en, g.resultado_produccion
 """
 
 
@@ -474,12 +511,15 @@ def _decorate(rows):
 			motivo = _("Faltante solucionado")
 		elif en_produccion:
 			motivo = _("En producción ({0})").format(r.work_order)
+		elif r.estado_compra == ESTADO_PRODUCCION:
+			motivo = r.resultado_produccion or _("Enviado a producción")
 		elif r.hoja_activa:
 			motivo = _("En la hoja {0}").format(r.hoja_activa)
 		elif pending <= 0:
 			motivo = _("Sin cantidad pendiente")
 		valor = flt(r.valor_unitario_estimado)
 		selectable = editable and pending > 0 and bool(r.proveedor_texto) and valor > 0
+		area = area_of(r.item_name)
 		if editable and not selectable and not motivo:
 			motivo = _("Falta proveedor o valor unitario")
 		out.append(
@@ -503,6 +543,18 @@ def _decorate(rows):
 				"hoja_activa": r.hoja_activa,
 				"editable": editable,
 				"seleccionable": selectable,
+				"area": area,
+				# LÍQUIDOS: may be sent to Producción (no supplier / price needed)
+				"produccion": bool(editable and pending > 0 and area == AREA_LIQUIDOS),
+				# back from "Enviado a producción" to the purchase plan
+				"devolver_compra": bool(
+					not resolved and not en_produccion and r.estado_compra == ESTADO_PRODUCCION
+				),
+				"enviado_produccion_label": (
+					_("{0} · {1}").format(_user_fullname(r.enviado_produccion_por), fmt_bogota(r.enviado_produccion_en))
+					if r.enviado_produccion_en and r.estado_compra == ESTADO_PRODUCCION
+					else ""
+				),
 				"motivo": motivo,
 				"modified": str(r.modified),
 			}
@@ -609,11 +661,13 @@ def summary():
 		{"company": company, "preparado": ESTADO_PREPARADO},
 		as_dict=True,
 	)
-	out = {"abiertos": 0, "por_gestionar": 0, "preparados": 0, "por_comprar": 0, "presupuesto_preparado": 0.0}
+	out = {"abiertos": 0, "por_gestionar": 0, "preparados": 0, "por_comprar": 0, "en_produccion": 0, "presupuesto_preparado": 0.0}
 	for r in rows:
 		if r.report_status == REPORT_RESOLVED:
 			continue
 		out["abiertos"] += r.n
+		if r.estado_compra == ESTADO_PRODUCCION:
+			out["en_produccion"] += r.n
 		if r.estado_compra in (ESTADO_PENDIENTE, ESTADO_NO_CONSEGUIDO):
 			out["por_gestionar"] += r.n
 		elif r.estado_compra == ESTADO_PREPARADO:
@@ -631,6 +685,20 @@ def summary():
 		{"company": company, "start": f"{today} 00:00:00"},
 	)[0][0]
 	out["presupuesto_preparado"] = flt(out["presupuesto_preparado"], 2)
+	# Tab counters: shortages still to manage (editable, open) per area.
+	areas = frappe.db.sql(
+		f"""
+		SELECT (UPPER(TRIM(g.item_name)) REGEXP %(area_re)s) AS liquido, COUNT(*) AS n
+		{_FROM}
+		WHERE w.company = %(company)s AND r.status != 'Resuelto' AND g.estado_compra IN %(editables)s
+		GROUP BY liquido
+		""",
+		{"company": company, "area_re": AREA_LIQUIDOS_SQL, "editables": ESTADOS_EDITABLES},
+		as_dict=True,
+	)
+	out["por_area"] = {AREA_LIQUIDOS: 0, AREA_VARIOS: 0}
+	for a in areas:
+		out["por_area"][AREA_LIQUIDOS if cint(a.liquido) else AREA_VARIOS] += a.n
 	return out
 
 
@@ -775,6 +843,202 @@ def save_plan(rows):
 
 	result_rows = _locked_rows(saved) if saved else {}
 	return {"saved": [result_rows[n] for n in saved if n in result_rows], "errors": errors}
+
+
+# ---------------------------------------------------------------------------
+# LÍQUIDOS -> Producción (reuses production_service.route_shortage, Fase 28.2)
+# ---------------------------------------------------------------------------
+
+MAX_PRODUCCION_POR_ENVIO = 200
+
+
+def send_to_production(names):
+	"""ENVIAR A PRODUCCIÓN, one or many LÍQUIDOS shortages, no supplier or
+	price needed. For each one the EXISTING routing decides (never this
+	module, never the client): production_service.route_shortage() --
+	product with policy Manufacture + a valid BOM -> creates or reuses the
+	native Work Order (submitted, skip_transfer: projections only, NO stock
+	or GL movement) and the report goes En Proceso; anything else -> the
+	reason is stored and NOTHING is created. Either way the shortage leaves
+	the purchase list as "Enviado a producción" (approved "marcar y
+	avisar") until Producción takes it or it is returned to purchase.
+	Each shortage is independent (savepoint): one that fails is reported
+	and the rest go on."""
+	from fabergray_erp import production_service
+
+	names = [str(n) for n in (names or []) if n]
+	if not names:
+		frappe.throw(_("Selecciona al menos un faltante."))
+	if len(set(names)) > MAX_PRODUCCION_POR_ENVIO:
+		frappe.throw(_("Máximo {0} faltantes por envío.").format(MAX_PRODUCCION_POR_ENVIO))
+	existing = _lock_gestiones(names)
+	fresh = _locked_rows(existing)
+	company = _company()
+	now = now_datetime()
+	results = []
+	for name in sorted(set(names)):
+		row = fresh.get(name)
+		if not row:
+			results.append({"name": name, "ok": False, "message": _("El faltante no existe.")})
+			continue
+		base = {"name": name, "item_name": row["item_name"], "customer_name": row["customer_name"], "commercial_name": row["commercial_name"]}
+		if not row["produccion"]:
+			reason = row["motivo"] if not row["editable"] or row["qty_pendiente"] <= 0 else _("No es un producto de LÍQUIDOS.")
+			results.append(dict(base, ok=False, message=reason or _("Este faltante no se puede enviar a producción.")))
+			continue
+		frappe.get_doc(REPORT_DOCTYPE, row["reporte"]).check_permission("write")
+		savepoint = f"fg_prod_{frappe.generate_hash(length=8)}"
+		frappe.db.savepoint(savepoint)
+		try:
+			routed = production_service.route_shortage(row["reporte"], company)
+		except frappe.ValidationError as exc:
+			frappe.db.rollback(save_point=savepoint)
+			frappe.clear_last_message()
+			results.append(dict(base, ok=False, message=str(exc) or _("No se pudo enviar a producción.")))
+			continue
+		if routed.get("work_order"):
+			resultado = _("Orden de trabajo {0} ({1} {2})").format(
+				routed["work_order"], fmt_qty(routed.get("allocated_qty")), row["stock_uom"] or ""
+			).strip()
+		elif routed.get("route") == "Blocked":
+			resultado = _("Pendiente de configurar en Producción: {0}").format(routed.get("reason") or "")
+		else:
+			resultado = _("Pendiente de Producción: el producto no está configurado para fabricarse (sin lista de materiales).")
+		gestion = frappe.get_doc(GESTION_DOCTYPE, name)  # fresh: the report hook may have saved it
+		gestion.estado_compra = ESTADO_PRODUCCION
+		gestion.enviado_produccion_por = frappe.session.user
+		gestion.enviado_produccion_en = now
+		gestion.resultado_produccion = resultado[:1000]
+		gestion.actualizado_por = frappe.session.user
+		gestion.actualizado_en = now
+		_save(gestion)
+		results.append(
+			dict(base, ok=True, work_order=routed.get("work_order"), created_work_order=bool(routed.get("created_work_order")), message=resultado)
+		)
+	return {
+		"results": results,
+		"enviados": sum(1 for r in results if r["ok"]),
+		"con_orden": sum(1 for r in results if r.get("work_order")),
+		"errores": sum(1 for r in results if not r["ok"]),
+	}
+
+
+MAX_SOLICITUDES_PRODUCCION = 2000
+
+
+def production_requests(company):
+	"""SOLICITUDES DE BODEGA for the Producción Page (read only): every open
+	shortage sent to production (with or without BOM / Work Order), ONE row
+	per product + stock UOM -- never one per order -- with its orders,
+	clients and Work Orders for traceability. Quantities are the pending
+	quantity of each shortage (one report = one Gestion = counted once);
+	Work Orders are only listed, never merged or edited."""
+	rows = frappe.db.sql(
+		f"""
+		SELECT {_ROW_FIELDS} {_FROM}
+		WHERE w.company = %(company)s AND r.status != 'Resuelto' AND g.estado_compra = %(prod)s
+		ORDER BY g.reported_on ASC, g.name ASC
+		LIMIT %(cap)s
+		""",
+		{"company": company, "prod": ESTADO_PRODUCCION, "cap": MAX_SOLICITUDES_PRODUCCION},
+		as_dict=True,
+	)
+	work_order_of = {r.name: r.work_order for r in rows}
+	active = _active_work_orders(work_order_of.values())
+	groups = {}
+	for row in _decorate(rows):
+		key = (row["item_code"], row["stock_uom"] or "")
+		g = groups.setdefault(
+			key,
+			{
+				"key": "|".join(key),
+				"item_code": row["item_code"],
+				"item_name": row["item_name"],
+				"stock_uom": row["stock_uom"],
+				"qty": 0.0,
+				"pedidos": set(),
+				"clientes": set(),
+				"work_orders": set(),
+				"sin_orden": 0,
+				"desde": row["reported_on"],
+				"rows": [],
+			},
+		)
+		wo = work_order_of.get(row["name"]) if work_order_of.get(row["name"]) in active else None
+		g["qty"] += flt(row["qty_pendiente"])
+		g["pedidos"].add(row["sales_order"] or row["reporte"])
+		g["clientes"].add(row["customer_name"] or "")
+		if wo:
+			g["work_orders"].add(wo)
+		else:
+			g["sin_orden"] += 1
+		g["rows"].append(
+			{
+				"reporte": row["reporte"],
+				"commercial_name": row["commercial_name"],
+				"customer_name": row["customer_name"],
+				"qty": row["qty_pendiente"],
+				"reported_on_label": row["reported_on_label"],
+				"work_order": wo,
+				"enviado": row["enviado_produccion_label"],
+			}
+		)
+	out = []
+	for g in groups.values():
+		out.append(
+			dict(
+				g,
+				qty=flt(g["qty"], 6),
+				pedidos=len(g["pedidos"]),
+				clientes=len({c for c in g["clientes"] if c}),
+				work_orders=sorted(g["work_orders"]),
+				estado=_("Pendiente de planificación") if g["sin_orden"] else _("Con orden de trabajo"),
+			)
+		)
+	out.sort(key=lambda g: (g["sin_orden"] == 0, str(g["desde"] or ""), g["item_name"] or ""))
+	return {
+		"groups": out,
+		"total_productos": len(out),
+		"total_solicitudes": sum(len(g["rows"]) for g in out),
+		"pendientes_planificacion": sum(1 for g in out if g["sin_orden"]),
+	}
+
+
+def return_to_purchase(names, motivo=None):
+	"""Undo ENVIAR A PRODUCCIÓN when the product will not be made in-house
+	(external purchase): back to the purchase plan (Pendiente / Preparado
+	from its own supplier and price). Never when a Work Order is active --
+	that one is cancelled in Producción first (its own native flow)."""
+	names = [str(n) for n in (names or []) if n]
+	if not names:
+		frappe.throw(_("Selecciona al menos un faltante."))
+	motivo = str(motivo or "").strip()[:MAX_OBSERVACIONES_LEN]
+	existing = _lock_gestiones(names)
+	fresh = _locked_rows(existing)
+	now = now_datetime()
+	returned, errors = [], []
+	for name in sorted(set(names)):
+		row = fresh.get(name)
+		if not row:
+			errors.append({"name": name, "message": _("El faltante no existe.")})
+			continue
+		if not row["devolver_compra"]:
+			errors.append({"name": name, "message": row["motivo"] or _("Este faltante no está en producción.")})
+			continue
+		gestion = frappe.get_doc(GESTION_DOCTYPE, name)
+		gestion.estado_compra = _plan_state(gestion)
+		previous = gestion.resultado_produccion or ""
+		gestion.resultado_produccion = (
+			_("Devuelto a compra por {0} el {1}{2}. Antes: {3}").format(
+				_user_fullname(frappe.session.user), fmt_bogota(now), f" ({motivo})" if motivo else "", previous
+			)
+		)[:1000]
+		gestion.actualizado_por = frappe.session.user
+		gestion.actualizado_en = now
+		_save(gestion)
+		returned.append(name)
+	result_rows = _locked_rows(returned) if returned else {}
+	return {"returned": [result_rows[n] for n in returned if n in result_rows], "errors": errors}
 
 
 # ---------------------------------------------------------------------------

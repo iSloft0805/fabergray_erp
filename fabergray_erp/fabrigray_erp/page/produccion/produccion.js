@@ -34,6 +34,9 @@ fabergray_erp.Produccion = class Produccion {
 
 		this.dashboard = null;
 		this.dashboard_error = false;
+		// SOLICITUDES DE BODEGA (sent from Gestión de faltantes · LÍQUIDOS)
+		this.requests = null;
+		this.requests_error = false;
 
 		this.list_tab = "todas";
 		this.list_material = "";
@@ -111,7 +114,7 @@ fabergray_erp.Produccion = class Produccion {
 		this.view = "dashboard";
 		this.set_busy(true);
 		if (!this.dashboard) this.render_skeleton();
-		return Promise.all([this.fetch_dashboard(), this.fetch_list()])
+		return Promise.all([this.fetch_dashboard(), this.fetch_list(), this.fetch_requests()])
 			.then(() => this.render_dashboard())
 			.catch(() => this.render_dashboard())
 			.finally(() => this.set_busy(false));
@@ -125,6 +128,17 @@ fabergray_erp.Produccion = class Produccion {
 			})
 			.catch(() => {
 				this.dashboard_error = true;
+			});
+	}
+
+	fetch_requests() {
+		return this.call("get_warehouse_requests")
+			.then((res) => {
+				this.requests = res;
+				this.requests_error = false;
+			})
+			.catch(() => {
+				this.requests_error = true;
 			});
 	}
 
@@ -169,6 +183,7 @@ fabergray_erp.Produccion = class Produccion {
 				<h1 class="fg-prod-title">${__("PRODUCCIÓN")}</h1>
 				<p class="fg-prod-subtitle">${__("Órdenes y necesidades de fabricación")}</p>
 			</div>
+			${render_requests_html(this.requests, this.requests_error)}
 			<div class="fg-prod-kpis-slot">${render_kpis_html(this.dashboard, this.dashboard_error, this.list_tab)}</div>
 			${render_search_bar_html(this.list_search)}
 			<div class="fg-prod-tabs" role="tablist">${render_tabs_html(this.list_tab)}</div>
@@ -430,6 +445,59 @@ const WAREHOUSE_PROBLEMS = {
 const MONTHS_SHORT = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
 const REPORT_STATUS_MOD = { Abierto: "falta", "En Proceso": "en-produccion", Resuelto: "completada" };
+
+// ---------------------------------------------------------------------------
+// SOLICITUDES DE BODEGA -- one row per product + unit (never one card per
+// order); "Ver pedidos" expands the orders/clients/Work Orders behind it.
+// Read only: a request without BOM stays "Pendiente de planificación" (no
+// Work Order, no stock movement); Jefe de Bodega can return it to purchase.
+// ---------------------------------------------------------------------------
+function render_requests_html(data, has_error) {
+	const head = `<div class="fg-section-head"><div class="fg-section-title">${icon("clipboard-list", "fg-icon-sm")} ${__("SOLICITUDES DE BODEGA")}</div>${
+		data ? `<span class="fg-prod-req-count">${__("{0} productos · {1} solicitudes", [cint(data.total_productos), cint(data.total_solicitudes)])}</span>` : ""
+	}</div>`;
+	if (has_error) return `<section class="fg-prod-requests">${head}<div class="fg-empty">${__("No se pudieron cargar las solicitudes de Bodega.")}</div></section>`;
+	if (!data) return "";
+	const groups = data.groups || [];
+	if (!groups.length) {
+		return `<section class="fg-prod-requests">${head}<div class="fg-empty">${__("No hay solicitudes de Bodega pendientes.")}</div></section>`;
+	}
+	const rows = groups
+		.map((g) => {
+			const pending = cint(g.sin_orden) > 0;
+			const detail = (g.rows || [])
+				.map(
+					(r) => `<tr>
+						<td class="fg-prod-req-order">#${esc(r.commercial_name || r.reporte)}</td>
+						<td class="fg-prod-req-client">${esc(r.customer_name || "—")}</td>
+						<td class="fg-prod-req-num">${qty_with_uom(r.qty, g.stock_uom)}</td>
+						<td class="fg-prod-req-date">${esc(r.reported_on_label || "")}</td>
+						<td>${r.work_order ? esc(r.work_order) : `<span class="fg-prod-req-pending">${__("Sin orden de trabajo")}</span>`}</td>
+					</tr>`
+				)
+				.join("");
+			return `
+				<details class="fg-prod-req ${pending ? "is-pending" : "is-planned"}">
+					<summary>
+						<span class="fg-prod-req-name"><strong>${esc(g.item_name)}</strong><small>${esc(g.item_code)}</small></span>
+						<span class="fg-prod-req-qty">${qty_with_uom(g.qty, g.stock_uom)}</span>
+						<span class="fg-prod-req-meta">${cint(g.pedidos) === 1 ? __("1 pedido") : __("{0} pedidos", [cint(g.pedidos)])} · ${
+							cint(g.clientes) === 1 ? __("1 cliente") : __("{0} clientes", [cint(g.clientes)])
+						}</span>
+						<span class="fg-prod-req-state">${esc(g.estado)}${
+							(g.work_orders || []).length ? `<small>${(g.work_orders || []).map(esc).join(", ")}</small>` : ""
+						}</span>
+						<span class="fg-prod-req-toggle">${__("Ver pedidos")} ${icon("chevron-down", "fg-icon-sm")}</span>
+					</summary>
+					<div class="fg-prod-req-detail">
+						<table><thead><tr><th>${__("Pedido")}</th><th>${__("Cliente")}</th><th>${__("Cantidad")}</th><th>${__("Reportado")}</th><th>${__("Orden de trabajo")}</th></tr></thead>
+						<tbody>${detail}</tbody></table>
+					</div>
+				</details>`;
+		})
+		.join("");
+	return `<section class="fg-prod-requests">${head}<div class="fg-prod-req-list">${rows}</div></section>`;
+}
 
 function esc(value) {
 	if (value === null || value === undefined) return "";

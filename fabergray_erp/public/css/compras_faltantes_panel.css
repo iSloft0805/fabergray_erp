@@ -411,6 +411,148 @@
 .cf2-pill--warn { background: #fff7e0; color: #b45309; }
 .cf2-pill--ok { background: #e9f9ee; color: #1f9c46; }
 .cf2-pill--danger { background: #fdecec; color: #dc2626; }
+.cf2-pill--prod { background: #f1ebfe; color: #6d28d9; }
+
+/* Areas: LÍQUIDOS | VARIOS -------------------------------------------- */
+.fg-cf2 .cf2-areas {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
+	margin-bottom: 14px;
+}
+
+.fg-cf2 .cf2-area {
+	appearance: none;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	text-align: left;
+	padding: 14px 18px;
+	border-radius: var(--fg-radius-lg);
+	border: 2px solid var(--fg-border);
+	background: var(--fg-card);
+	color: var(--fg-text);
+	cursor: pointer;
+	min-width: 0;
+}
+
+.fg-cf2 .cf2-area-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 42px;
+	height: 42px;
+	border-radius: 12px;
+	flex: 0 0 auto;
+	background: var(--fg-primary-tint);
+	color: var(--fg-primary);
+}
+
+.fg-cf2 .cf2-area--liquidos .cf2-area-icon {
+	background: #f1ebfe;
+	color: #6d28d9;
+}
+
+.fg-cf2 .cf2-area-text {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.fg-cf2 .cf2-area-text strong {
+	font-size: 1.05rem;
+	letter-spacing: 0.04em;
+}
+
+.fg-cf2 .cf2-area-text small {
+	color: var(--fg-text-muted);
+	font-size: 0.76rem;
+	overflow-wrap: anywhere;
+}
+
+.fg-cf2 .cf2-area-count {
+	min-width: 34px;
+	padding: 4px 10px;
+	border-radius: var(--fg-radius-pill);
+	background: var(--fg-bg, #f3f4f6);
+	font-weight: 800;
+	text-align: center;
+}
+
+.fg-cf2 .cf2-area.is-active.cf2-area--varios {
+	border-color: var(--fg-primary);
+	background: var(--fg-primary-tint);
+}
+
+.fg-cf2 .cf2-area.is-active.cf2-area--liquidos {
+	border-color: #7c3aed;
+	background: #f7f3ff;
+}
+
+.fg-cf2 .cf2-card--liquidos {
+	border-top: 4px solid #7c3aed;
+}
+
+.fg-cf2 .cf2-card--varios {
+	border-top: 4px solid var(--fg-primary);
+}
+
+.fg-cf2 .cf2-chip-count {
+	margin-left: 4px;
+	padding: 0 6px;
+	border-radius: var(--fg-radius-pill);
+	background: #f1ebfe;
+	color: #6d28d9;
+}
+
+/* Row actions in LÍQUIDOS (send to production / back to purchase) */
+.fg-cf2 .cf2-row-action {
+	appearance: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	margin-top: 6px;
+	padding: 3px 8px;
+	border-radius: var(--fg-radius-pill);
+	border: 1px solid #c4b5fd;
+	background: #f7f3ff;
+	color: #6d28d9;
+	font-size: 0.7rem;
+	font-weight: 800;
+	line-height: 1.2;
+	text-align: left;
+	cursor: pointer;
+	/* wraps inside the Estado column instead of widening it */
+	white-space: normal;
+	max-width: 100%;
+}
+
+.fg-cf2 .cf2-row-action .fg-icon {
+	flex: 0 0 auto;
+}
+
+.fg-cf2 .cf2-row-action.cf2-to-buy {
+	border-color: var(--fg-border);
+	background: #fff;
+	color: var(--fg-primary);
+}
+
+.fg-cf2 .cf2-btn-prod,
+.cf2-btn-prod {
+	background: #7c3aed;
+	border-color: #7c3aed;
+	color: #fff;
+}
+
+.fg-cf2 .cf2-btn-prod:disabled {
+	opacity: 0.5;
+}
+
+.cf2-result-table tr.is-error td {
+	background: #fff5f5;
+}
 
 /* Pagination ---------------------------------------------------------- */
 .fg-cf2 .cf2-pagination {
@@ -645,6 +787,24 @@
 }
 
 @media (max-width: 760px) {
+	.fg-cf2 .cf2-areas {
+		gap: 8px;
+	}
+
+	.fg-cf2 .cf2-area {
+		padding: 10px 12px;
+		gap: 8px;
+	}
+
+	.fg-cf2 .cf2-area-icon {
+		width: 34px;
+		height: 34px;
+	}
+
+	.fg-cf2 .cf2-area-text small {
+		display: none;
+	}
+
 	.fg-shell.fg-cf2 {
 		padding: 8px 8px 170px;
 	}
