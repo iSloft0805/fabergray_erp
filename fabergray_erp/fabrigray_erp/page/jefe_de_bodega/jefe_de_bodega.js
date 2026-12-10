@@ -33,8 +33,8 @@ frappe.pages["jefe-de-bodega"].on_page_load = function (wrapper) {
 // boundary.
 //
 // Navigation (Centro de Faltantes): header + the five KPIs, then a
-// horizontal tab bar -- Gestión de faltantes (default) | Hojas de compras |
-// Pedidos | Inventario. The two purchasing tabs are the SAME shared
+// horizontal tab bar -- Gestión de faltantes (default) | Gestión de Bodega |
+// Hojas de compras | Pedidos | Inventario. The purchasing tabs are the SAME shared
 // component as /app/compras-faltantes (public/js/compras_faltantes_panel.js),
 // mounted once and kept alive while switching tabs (selection, filters and
 // unsaved edits survive); each table row opens this page's own "VER
@@ -42,10 +42,13 @@ frappe.pages["jefe-de-bodega"].on_page_load = function (wrapper) {
 // click away. Interface only: no endpoint, permission or rule changed.
 const JB_TABS = [
 	{ key: "gestion", label: __("Gestión de faltantes"), icon: "triangle-alert" },
+	{ key: "bodega", label: __("Gestión de Bodega"), icon: "warehouse" },
 	{ key: "hojas", label: __("Hojas de compras"), icon: "file-text" },
 	{ key: "pedidos", label: __("Pedidos"), icon: "clipboard-list" },
 	{ key: "inventario", label: __("Inventario"), icon: "package" },
 ];
+// Tabs served by the shared purchasing component (one instance).
+const JB_PURCHASE_TABS = ["gestion", "bodega", "hojas"];
 const JB_PANEL_ASSETS = [
 	"/assets/fabergray_erp/js/compras_faltantes_panel.js",
 	"/assets/fabergray_erp/css/compras_faltantes_panel.css",
@@ -113,7 +116,7 @@ fabergray_erp.JefeDeBodega = class JefeDeBodega {
 			const on = $(el).data("tab") === tab;
 			$(el).toggleClass("is-active", on).attr("aria-selected", on);
 		});
-		const pane = tab === "gestion" || tab === "hojas" ? "compras" : tab;
+		const pane = JB_PURCHASE_TABS.includes(tab) ? "compras" : tab;
 		this.$body.find(".fg-jb-pane").each((_, el) => {
 			el.hidden = $(el).data("pane") !== pane;
 		});
@@ -125,7 +128,7 @@ fabergray_erp.JefeDeBodega = class JefeDeBodega {
 			this.panel = new fabergray_erp.ComprasFaltantes({
 				parent: this.$body.find('.fg-jb-pane[data-pane="compras"]'),
 				standalone: false,
-				tab: this.tab === "hojas" ? "hojas" : "gestion",
+				tab: JB_PURCHASE_TABS.includes(this.tab) ? this.tab : "gestion",
 				on_open_report: (reporte) => this.open_shortage_detail(reporte),
 			});
 		});

@@ -26,6 +26,14 @@ frappe.provide("fabergray_erp");
 
 const CF_METHOD = "fabergray_erp.api.compras_faltantes.";
 const CF_PAGE_SIZES = [20, 50, 100];
+// gestion: shortages of orders · bodega: additional purchases for Bodega's
+// own inventory · hojas: purchase sheets (ONE sheet for both origins).
+const CF_TABS = ["gestion", "bodega", "hojas"];
+const CF_BODEGA_VIEWS = [
+	{ key: "por_gestionar", label: __("Por gestionar") },
+	{ key: "en_hoja", label: __("En hoja de compras") },
+	{ key: "todos", label: __("Todos") },
+];
 const CF_VIEWS = [
 	{ key: "por_gestionar", label: __("Por gestionar") },
 	{ key: "en_hoja", label: __("En hoja de compras") },
@@ -69,7 +77,7 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 	constructor(opts) {
 		this.opts = Object.assign({ standalone: true, tab: "gestion", on_open_report: null }, opts || {});
 		if (this.opts.show_kpis == null) this.opts.show_kpis = this.opts.standalone;
-		this.tab = this.opts.tab === "hojas" ? "hojas" : "gestion";
+		this.tab = CF_TABS.includes(this.opts.tab) ? this.opts.tab : "gestion";
 		this.filters = { area: "liquidos", view: "por_gestionar", txt: "", desde: "", hasta: "", proveedor: "", estado: "" };
 		// Grouped by product by default; the toggle shows them one by one.
 		this.agrupar = true;
@@ -79,6 +87,12 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 		// gestion name -> { total, compra, produccion }: one selection serves
 		// GENERAR HOJA DE COMPRAS (compra) and ENVIAR A PRODUCCIÓN (produccion).
 		this.selection = new Map();
+		// Gestión de Bodega: compra name -> { total, item_code, prov }. Kept
+		// while switching tabs: one sheet can mix both selections.
+		this.selection_bodega = new Map();
+		this.bodega_filters = { view: "por_gestionar", txt: "", proveedor: "" };
+		this.bodega_page = 1;
+		this.bodega = { total: 0, rows: [] };
 		this.sheet_filters = { estado: "", txt: "", desde: "", hasta: "" };
 		this.sheet_page = 1;
 		this.sheets = { total: 0, rows: [] };
@@ -90,7 +104,7 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 	// Embedded host switches between "gestion" and "hojas" (same instance:
 	// selection, filters and page are kept while the tab is away).
 	set_tab(tab) {
-		tab = tab === "hojas" ? "hojas" : "gestion";
+		tab = CF_TABS.includes(tab) ? tab : "gestion";
 		if (tab === this.tab) return Promise.resolve();
 		this.tab = tab;
 		this.$app.find(".cf2-tab").each((_, el) => $(el).toggleClass("is-active", $(el).data("tab") === tab));
@@ -138,6 +152,7 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 			</div>
 			<div class="cf2-tabs" role="tablist">
 				<button type="button" class="cf2-tab ${this.tab === "gestion" ? "is-active" : ""}" data-tab="gestion">${icon("triangle-alert")} ${__("Gestión de faltantes")}</button>
+				<button type="button" class="cf2-tab ${this.tab === "bodega" ? "is-active" : ""}" data-tab="bodega">${icon("warehouse")} ${__("Gestión de Bodega")}</button>
 				<button type="button" class="cf2-tab ${this.tab === "hojas" ? "is-active" : ""}" data-tab="hojas">${icon("file-text")} ${__("Hojas de compras")}</button>
 			</div>
 			<div class="cf2-body"></div>
@@ -157,6 +172,7 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 
 	load() {
 		if (this.tab === "hojas") return this.load_sheets();
+		if (this.tab === "bodega") return this.load_bodega();
 		return this.load_gestion();
 	}
 
@@ -246,10 +262,20 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 				<div class="cf2-table-wrap">${this.render_table_html()}</div>
 				<div class="cf2-pagination">${this.render_pagination_html(this.data.total, this.list_page)}</div>
 			</div>
+			${this.render_footer_html(liquidos)}
+		`);
+		this.bind_gestion();
+		this.update_footer();
+	}
+
+	// One selection bar for both tabs: shortages + Bodega -> ONE sheet.
+	render_footer_html(liquidos) {
+		return `
 			<div class="cf2-footer">
 				<div class="cf2-footer-info">
 					<strong class="cf2-sel-count"></strong>
 					<span class="cf2-sel-budget"></span>
+					<span class="cf2-sel-split"></span>
 				</div>
 				<div class="cf2-footer-actions">
 					<button type="button" class="fg-btn fg-btn--ghost cf2-select-all">${icon("list-checks", "fg-icon-sm")} <span class="cf2-long">${__("Seleccionar todos los preparados")}</span><span class="cf2-short">${__("Todos los preparados")}</span></button>
@@ -257,10 +283,307 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 					${liquidos ? `<button type="button" class="fg-btn cf2-btn-prod cf2-to-prod-selected"></button>` : ""}
 					<button type="button" class="fg-btn fg-btn--solid-primary cf2-generate"></button>
 				</div>
+			</div>`;
+	}
+
+	bind_footer() {
+		const $b = this.$body;
+		$b.find(".cf2-select-none").on("click", () => {
+			if (this.tab === "bodega") this.selection_bodega.clear();
+			else this.selection.clear();
+			this.tab === "bodega" ? this.refresh_bodega_checks() : this.refresh_checks();
+		});
+		$b.find(".cf2-generate").on("click", () => this.open_generate_dialog());
+	}
+
+	// ------------------------------------------------------------------
+	// Gestión de Bodega: additional purchases for Bodega's own inventory
+	// (no customer, order or shortage report). Same inline editing.
+	// ------------------------------------------------------------------
+	load_bodega() {
+		this.$app.addClass("fg-loading");
+		const args = { filters: this.bodega_filters, start: (this.bodega_page - 1) * this.page_length, page_length: this.page_length };
+		return Promise.all([this.call("get_resumen_bodega"), this.call("get_compras_bodega", args)])
+			.then(([resumen, data]) => {
+				this.resumen_bodega = resumen;
+				this.bodega = data;
+				this.render_bodega();
+			})
+			.finally(() => this.$app.removeClass("fg-loading"));
+	}
+
+	render_bodega() {
+		const s = this.resumen_bodega || {};
+		const views = CF_BODEGA_VIEWS.map(
+			(v) =>
+				`<button type="button" class="cf2-chip ${this.bodega_filters.view === v.key ? "is-active" : ""}" data-bview="${v.key}">${v.label}${
+					v.key === "por_gestionar" && cint(s.por_gestionar) + cint(s.preparados) ? ` <b class="cf2-chip-count">${cint(s.por_gestionar) + cint(s.preparados)}</b>` : ""
+				}</button>`
+		).join("");
+		const rows = (this.bodega.rows || []).map((r) => this.render_bodega_row_html(r)).join("");
+		this.$body.html(`
+			<div class="cf2-card cf2-card--bodega">
+				<div class="cf2-toolbar">
+					<div class="cf2-chips">${views}</div>
+					<button type="button" class="fg-btn fg-btn--solid-primary cf2-add-btn">${icon("plus", "fg-icon-sm")} ${__("AGREGAR PRODUCTO")}</button>
+				</div>
+				<div class="cf2-add-box" hidden>
+					<div class="cf2-search">${icon("search", "fg-icon-sm")}
+						<input type="text" class="cf2-input cf2-add-txt" placeholder="${__("Buscar producto del catálogo por nombre o código…")}" autocomplete="off"></div>
+					<div class="cf2-add-results" role="listbox"></div>
+				</div>
+				<div class="cf2-filters">
+					<div class="cf2-search">${icon("search", "fg-icon-sm")}
+						<input type="text" class="cf2-input cf2-b-txt" placeholder="${__("Buscar en la planificación de Bodega…")}" value="${esc(this.bodega_filters.txt)}"></div>
+					<label class="cf2-field"><span>${__("Proveedor")}</span><input type="text" class="cf2-input cf2-b-prov" value="${esc(this.bodega_filters.proveedor)}" placeholder="${__("Todos")}"></label>
+				</div>
+				<div class="cf2-help">${icon("info", "fg-icon-sm")} ${__(
+					"Compras para el inventario de Bodega, sin pedido de cliente. Escribe cantidad, proveedor y valor unitario: se guardan solos. Tab pasa al siguiente campo, Enter guarda y baja, Esc deshace."
+				)}</div>
+				<div class="cf2-table-wrap">
+					<table class="cf2-table cf2-table--bodega">
+						<thead><tr>
+							<th class="cf2-c-sel"><input type="checkbox" class="cf2-bsel-page" title="${__("Seleccionar la página")}"></th>
+							<th>${__("Producto")}</th>
+							<th class="cf2-c-num">${__("Disponible")}</th>
+							<th class="cf2-c-qty">${__("Cantidad")}</th>
+							<th class="cf2-c-prov">${__("Proveedor")}</th>
+							<th class="cf2-c-val">${__("Valor unitario")}</th>
+							<th class="cf2-c-num">${__("Total")}</th>
+							<th class="cf2-c-state">${__("Estado")}</th>
+						</tr></thead>
+						<tbody>${rows || `<tr><td colspan="8"><div class="fg-empty">${__("Sin compras para Bodega. Usa AGREGAR PRODUCTO para planificar una.")}</div></td></tr>`}</tbody>
+					</table>
+				</div>
+				<div class="cf2-pagination">${this.render_pagination_html(this.bodega.total, this.bodega_page)}</div>
 			</div>
+			${this.render_footer_html(false)}
 		`);
-		this.bind_gestion();
+		this.bind_bodega();
 		this.update_footer();
+	}
+
+	render_bodega_row_html(r) {
+		const checked = this.selection_bodega.has(r.name) ? "checked" : "";
+		const edit = r.editable;
+		const cell = (col, cls, label, input) =>
+			`<td class="${cls}" data-label="${label}">${input}</td>`;
+		return `
+			<tr class="cf2-row cf2-row--bodega" data-name="${esc(r.name)}" data-modified="${esc(r.modified)}">
+				<td class="cf2-c-sel"><input type="checkbox" class="cf2-bsel" ${checked} ${r.seleccionable ? "" : "disabled"}></td>
+				<td class="cf2-c-prod" data-label="${__("Producto")}"><div class="cf2-prod">${esc(r.item_name)}</div><div class="cf2-sub">${esc(r.item_code)}${r.creado_por_nombre ? ` · ${esc(r.creado_por_nombre)}` : ""}</div></td>
+				<td class="cf2-c-num cf2-num" data-label="${__("Disponible")}">${qty(r.disponible)} <span class="cf2-uom">${esc(r.stock_uom || "")}</span></td>
+				${cell("cant", "cf2-c-qty", __("Cantidad"), edit
+					? `<input type="text" class="cf2-input cf2-edit cf2-qty" data-col="cant" inputmode="decimal" value="${flt(r.cantidad) ? qty(r.cantidad) : ""}" placeholder="0"> <span class="cf2-uom">${esc(r.stock_uom || "")}</span>`
+					: `<strong>${qty(r.cantidad)}</strong> <span class="cf2-uom">${esc(r.stock_uom || "")}</span>`)}
+				${cell("prov", "cf2-c-prov", __("Proveedor"), edit
+					? `<input type="text" class="cf2-input cf2-edit" data-col="prov" maxlength="140" list="cf2-prov-list" value="${esc(r.proveedor_texto)}" placeholder="${__("Escribir proveedor…")}" autocomplete="off">`
+					: esc(r.proveedor_texto) || "—")}
+				${cell("valor", "cf2-c-val", __("Valor unitario"), edit
+					? `<input type="text" class="cf2-input cf2-edit cf2-money" data-col="valor" inputmode="decimal" value="${r.valor_unitario_estimado ? money_plain(r.valor_unitario_estimado) : ""}" placeholder="$ 0">`
+					: r.valor_unitario_estimado ? money(r.valor_unitario_estimado) : "—")}
+				<td class="cf2-c-num cf2-num cf2-total" data-label="${__("Total")}">${r.valor_total_estimado ? money(r.valor_total_estimado) : "—"}</td>
+				<td class="cf2-c-state" data-label="${__("Estado")}">${pill(r.estado)}${r.motivo && !r.seleccionable ? `<div class="cf2-note">${esc(r.motivo)}</div>` : ""}<span class="cf2-save-state"></span>${
+					r.eliminable ? `<button type="button" class="cf2-row-action cf2-to-buy cf2-del" data-name="${esc(r.name)}">${icon("trash-2", "fg-icon-sm")} ${__("Eliminar")}</button>` : ""
+				}</td>
+			</tr>`;
+	}
+
+	bind_bodega() {
+		const $b = this.$body;
+		if (!document.getElementById("cf2-prov-list")) $('<datalist id="cf2-prov-list">').appendTo(document.body);
+		$b.find("[data-bview]").on("click", (e) => {
+			this.bodega_filters.view = $(e.currentTarget).data("bview");
+			this.bodega_page = 1;
+			this.load_bodega();
+		});
+		let debounce;
+		const apply = (focus) => {
+			this.bodega_filters.txt = ($b.find(".cf2-b-txt").val() || "").trim();
+			this.bodega_filters.proveedor = ($b.find(".cf2-b-prov").val() || "").trim();
+			this.bodega_page = 1;
+			this.load_bodega().then(() => {
+				const el = this.$body.find(focus).trigger("focus").get(0);
+				if (el && el.setSelectionRange) el.setSelectionRange(el.value.length, el.value.length);
+			});
+		};
+		$b.find(".cf2-b-txt, .cf2-b-prov").on("input", (e) => {
+			clearTimeout(debounce);
+			const focus = $(e.currentTarget).hasClass("cf2-b-txt") ? ".cf2-b-txt" : ".cf2-b-prov";
+			debounce = setTimeout(() => apply(focus), 400);
+		});
+		$b.find(".cf2-prev").on("click", () => {
+			this.bodega_page -= 1;
+			this.load_bodega();
+		});
+		$b.find(".cf2-next").on("click", () => {
+			this.bodega_page += 1;
+			this.load_bodega();
+		});
+		$b.find(".cf2-page-size").on("change", (e) => {
+			this.page_length = cint($(e.currentTarget).val()) || 20;
+			this.bodega_page = 1;
+			this.load_bodega();
+		});
+		// AGREGAR PRODUCTO: catalog search, then the row appears ready to type
+		$b.find(".cf2-add-btn").on("click", () => {
+			const $box = $b.find(".cf2-add-box");
+			$box.prop("hidden", !$box.prop("hidden"));
+			if (!$box.prop("hidden")) $b.find(".cf2-add-txt").trigger("focus");
+		});
+		let sdebounce;
+		$b.find(".cf2-add-txt")
+			.on("input", (e) => {
+				clearTimeout(sdebounce);
+				const txt = e.currentTarget.value;
+				sdebounce = setTimeout(() => this.search_products(txt), 250);
+			})
+			.on("keydown", (e) => {
+				if (e.key === "Escape") $b.find(".cf2-add-box").prop("hidden", true);
+				if (e.key === "Enter") {
+					e.preventDefault();
+					$b.find(".cf2-add-result").first().trigger("click");
+				}
+			});
+		$b.find(".cf2-bsel").on("change", (e) => {
+			const name = $(e.currentTarget).closest("tr").data("name");
+			const row = (this.bodega.rows || []).find((r) => r.name === name);
+			if (e.currentTarget.checked && row) this.selection_bodega.set(name, bodega_sel_value(row));
+			else this.selection_bodega.delete(name);
+			this.refresh_bodega_checks();
+		});
+		$b.find(".cf2-bsel-page").on("change", (e) => {
+			(this.bodega.rows || []).forEach((r) => {
+				if (!r.seleccionable) return;
+				if (e.currentTarget.checked) this.selection_bodega.set(r.name, bodega_sel_value(r));
+				else this.selection_bodega.delete(r.name);
+			});
+			this.refresh_bodega_checks();
+		});
+		$b.find(".cf2-select-all").on("click", () => {
+			(this.bodega.rows || []).forEach((r) => r.seleccionable && this.selection_bodega.set(r.name, bodega_sel_value(r)));
+			this.refresh_bodega_checks();
+		});
+		$b.find(".cf2-del").on("click", (e) => this.delete_bodega_row($(e.currentTarget).data("name")));
+		$b.find(".cf2-edit").each((_, el) => {
+			el.dataset.original = el.value;
+		});
+		$b.find(".cf2-edit")
+			.on("focus input", (e) => {
+				if (e.currentTarget.dataset.col === "prov") this.load_suggestions(e.currentTarget.value);
+			})
+			.on("keydown", (e) => this.on_edit_key(e))
+			.on("change", (e) => this.save_edit($(e.currentTarget).closest("tr")));
+		$b.find(".cf2-money").on("blur", (e) => {
+			const n = parse_money(e.currentTarget.value);
+			if (n != null && e.currentTarget.value.trim()) e.currentTarget.value = money_plain(n);
+		});
+		this.bind_footer();
+	}
+
+	search_products(txt) {
+		const $res = this.$body.find(".cf2-add-results");
+		if (String(txt || "").trim().length < 2) return $res.empty();
+		const seq = (this._search_seq = (this._search_seq || 0) + 1);
+		this.call("buscar_productos", { txt }, { freeze: false }).then((items) => {
+			if (seq !== this._search_seq) return;
+			$res.html(
+				(items || []).length
+					? items
+							.map(
+								(it) => `<button type="button" class="cf2-add-result" data-item="${esc(it.item_code)}">
+									<strong>${esc(it.item_name)}</strong><small>${esc(it.item_code)} · ${esc(it.stock_uom || "")} · ${__("Disponible")}: ${qty(it.disponible)}</small></button>`
+							)
+							.join("")
+					: `<div class="cf2-note">${__("Sin productos con ese nombre o código.")}</div>`
+			);
+			$res.find(".cf2-add-result").on("click", (e) => this.add_bodega_product($(e.currentTarget).data("item")));
+		});
+	}
+
+	add_bodega_product(item_code) {
+		this.call("agregar_producto_bodega", { item_code }, { type: "POST", freeze: false }).then((row) => {
+			if (row.ya_existia) frappe.show_alert({ message: __("{0} ya estaba en la planificación de Bodega.", [row.item_name]), indicator: "blue" });
+			this.bodega_filters = { view: "por_gestionar", txt: "", proveedor: "" };
+			this.bodega_page = 1;
+			this.load_bodega().then(() => {
+				this.$body.find(`tr.cf2-row--bodega[data-name="${css_escape(row.name)}"] .cf2-edit[data-col="cant"]`).trigger("focus").trigger("select");
+			});
+		});
+	}
+
+	delete_bodega_row(name) {
+		const row = (this.bodega.rows || []).find((r) => r.name === name);
+		if (!row) return;
+		frappe.confirm(__("¿Eliminar {0} de la planificación de Bodega?", [`<b>${esc(row.item_name)}</b>`]), () => {
+			this.call("eliminar_compra_bodega", { compra: name }, { type: "POST" }).then(() => {
+				this.selection_bodega.delete(name);
+				frappe.show_alert({ message: __("Eliminado de la planificación"), indicator: "orange" });
+				this.load_bodega();
+			});
+		});
+	}
+
+	refresh_bodega_checks() {
+		this.$body.find("tr.cf2-row--bodega").each((_, tr) => {
+			$(tr).find(".cf2-bsel").prop("checked", this.selection_bodega.has($(tr).data("name")));
+		});
+		const sel = (this.bodega.rows || []).filter((r) => r.seleccionable);
+		this.$body.find(".cf2-bsel-page").prop("checked", sel.length && sel.every((r) => this.selection_bodega.has(r.name)));
+		this.update_footer();
+	}
+
+	_save_bodega_now($tr) {
+		if (!$tr || !$tr.length) return Promise.resolve();
+		const $q = $tr.find('.cf2-edit[data-col="cant"]');
+		const $p = $tr.find('.cf2-edit[data-col="prov"]');
+		const $v = $tr.find('.cf2-edit[data-col="valor"]');
+		const sent = { cant: ($q.val() || "").trim(), prov: ($p.val() || "").trim(), valor: ($v.val() || "").trim() };
+		const changed = [["cant", $q], ["prov", $p], ["valor", $v]].some(([k, $el]) => $el.length && sent[k] !== ($el.get(0).dataset.original || "").trim());
+		if (!changed) return Promise.resolve();
+		const valor = parse_money(sent.valor);
+		if (sent.valor && valor == null) {
+			this.set_row_state($tr, "error", __("Valor inválido"));
+			return Promise.resolve();
+		}
+		// the quantity travels as typed: the server parses it ("2,5" / "2.5")
+		const cantidad = sent.cant || 0;
+		this.set_row_state($tr, "saving", __("Guardando…"));
+		const name = $tr.data("name");
+		return this.call(
+			"guardar_compras_bodega",
+			{ rows: [{ name, cantidad, proveedor_texto: sent.prov, valor_unitario_estimado: valor || 0, modified: $tr.attr("data-modified") }] },
+			{ type: "POST", freeze: false }
+		)
+			.then((r) => {
+				if ((r.errors || []).length) {
+					this.set_row_state($tr, "error", r.errors[0].message);
+					frappe.show_alert({ message: r.errors[0].message, indicator: "orange" });
+					if (r.errors.some((x) => x.conflict)) this.load_bodega();
+					return;
+				}
+				const row = (r.saved || [])[0];
+				if (row) {
+					const list = this.bodega.rows || [];
+					const idx = list.findIndex((x) => x.name === row.name);
+					if (idx >= 0) list[idx] = row;
+					$tr.attr("data-modified", row.modified);
+					$tr.find(".cf2-total").html(row.valor_total_estimado ? money(row.valor_total_estimado) : "—");
+					$tr.find(".cf2-c-state .cf2-pill, .cf2-c-state .cf2-note").remove();
+					$tr.find(".cf2-c-state").prepend(pill(row.estado) + (row.motivo && !row.seleccionable ? `<div class="cf2-note">${esc(row.motivo)}</div>` : ""));
+					const $sel = $tr.find(".cf2-bsel").prop("disabled", !row.seleccionable);
+					if (!row.seleccionable) {
+						$sel.prop("checked", false);
+						this.selection_bodega.delete(row.name);
+					} else if (this.selection_bodega.has(row.name)) this.selection_bodega.set(row.name, bodega_sel_value(row));
+				}
+				this.set_row_state($tr, "ok", __("Guardado"));
+				$q.length && ($q.get(0).dataset.original = sent.cant);
+				$p.length && ($p.get(0).dataset.original = sent.prov);
+				$v.length && ($v.get(0).dataset.original = sent.valor);
+				this.update_footer();
+			})
+			.catch(() => this.set_row_state($tr, "error", __("No se guardó")));
 	}
 
 	render_table_html() {
@@ -480,11 +803,7 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 			this.refresh_checks();
 		});
 		$b.find(".cf2-select-all").on("click", () => this.select_all_prepared());
-		$b.find(".cf2-select-none").on("click", () => {
-			this.selection.clear();
-			this.refresh_checks();
-		});
-		$b.find(".cf2-generate").on("click", () => this.open_generate_dialog());
+		this.bind_footer();
 		$b.find(".cf2-open-report").on("click", (e) => this.opts.on_open_report($(e.currentTarget).data("reporte")));
 
 		// Inline editing.
@@ -534,26 +853,33 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 	}
 
 	update_footer() {
-		const n = this.selection.size;
 		const t = selection_totals(this.selection);
-		this.$body.find(".cf2-sel-count").text(n === 1 ? __("1 faltante seleccionado") : __("{0} faltantes seleccionados", [n]));
-		this.$body.find(".cf2-sel-budget").text(`${__("Presupuesto")}: ${money(t.budget)}`);
+		const b = bodega_totals(this.selection_bodega);
+		const lines = t.compra + b.count;
+		const budget = t.budget + b.budget;
+		this.$body.find(".cf2-sel-count").text(lines === 1 ? __("1 línea seleccionada") : __("{0} líneas seleccionadas", [lines]));
+		this.$body.find(".cf2-sel-budget").text(`${__("Presupuesto")}: ${money(budget)}`);
+		this.$body
+			.find(".cf2-sel-split")
+			.text(`${__("Faltantes")}: ${t.compra} · ${money(t.budget)} — ${__("Bodega")}: ${b.count} · ${money(b.budget)}`);
 		this.$body
 			.find(".cf2-generate")
-			.html(`${icon("file-plus", "fg-icon-sm")} ${__("GENERAR HOJA DE COMPRAS")} (${t.compra} · ${money(t.budget)})`)
-			.prop("disabled", t.compra === 0)
-			.attr("title", t.compra ? "" : __("Selecciona faltantes con proveedor y valor unitario."));
+			.html(`${icon("file-plus", "fg-icon-sm")} ${__("GENERAR HOJA DE COMPRAS")} (${lines} · ${money(budget)})`)
+			.prop("disabled", lines === 0)
+			.attr("title", lines ? "" : __("Selecciona faltantes o compras de Bodega con cantidad, proveedor y valor unitario."));
 		this.$body
 			.find(".cf2-to-prod-selected")
 			.html(`${icon("factory", "fg-icon-sm")} ${__("ENVIAR A PRODUCCIÓN")} (${t.produccion})`)
 			.prop("disabled", t.produccion === 0)
 			.attr("title", t.produccion ? "" : __("Selecciona líquidos por gestionar (no necesitan proveedor ni precio)."));
-		this.$body.find(".cf2-footer").toggleClass("has-selection", n > 0);
+		this.$body.find(".cf2-footer").toggleClass("has-selection", lines + t.produccion > 0);
 	}
 
 	select_all_prepared() {
 		this.call("get_seleccionables", { filters: this.filters }).then((r) => {
-			(r.items || []).forEach((it) => this.selection.set(it.name, { total: flt(it.total), compra: true, produccion: this.filters.area === "liquidos" }));
+			(r.items || []).forEach((it) =>
+				this.selection.set(it.name, { total: flt(it.total), compra: true, produccion: this.filters.area === "liquidos", item_code: it.item_code, prov: it.prov })
+			);
 			this.refresh_checks();
 			frappe.show_alert({
 				message: __("{0} faltantes preparados seleccionados", [(r.items || []).length]),
@@ -603,7 +929,10 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 		this._save_queue = this._save_queue || {};
 		const key = row_selector($tr);
 		const previous = this._save_queue[key] || Promise.resolve();
-		const next = previous.then(() => this._save_now(this.$body.find(key).first()));
+		const next = previous.then(() => {
+			const $row = this.$body.find(key).first();
+			return $row.hasClass("cf2-row--bodega") ? this._save_bodega_now($row) : this._save_now($row);
+		});
 		this._save_queue[key] = next.catch(() => {});
 		return next;
 	}
@@ -818,50 +1147,85 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 	// Generate
 	// ------------------------------------------------------------------
 	open_generate_dialog() {
-		if (!this.selection.size || this._generating) return;
-		// only the purchase-ready ones go on a sheet (a LÍQUIDOS selection may
-		// also hold shortages to send to Producción)
+		if (this._generating) return;
+		// only the purchase-ready shortages go on a sheet (a LÍQUIDOS selection
+		// may also hold shortages to send to Producción) + Bodega replenishment
 		const names = [];
 		this.selection.forEach((v, name) => v.compra && names.push(name));
-		if (!names.length) return;
-		const budget = selection_totals(this.selection).budget;
+		const bodega = Array.from(this.selection_bodega.keys());
+		if (!names.length && !bodega.length) return;
+		const t = selection_totals(this.selection);
+		const b = bodega_totals(this.selection_bodega);
+		const productos = new Set();
+		const proveedores = new Set();
+		this.selection.forEach((v) => {
+			if (!v.compra) return;
+			productos.add(v.item_code);
+			proveedores.add(v.prov);
+		});
+		this.selection_bodega.forEach((v) => {
+			productos.add(v.item_code);
+			proveedores.add(v.prov);
+		});
 		const request_id = `hc-${frappe.session.user}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-		this.call("get_compradores").then((buyers) => {
+		Promise.all([this.call("get_compradores"), names.length ? Promise.resolve([]) : this.call("get_hojas_editables")]).then(([buyers, sheets]) => {
 			const options = [{ value: "", label: __("Sin asignar (asignar después)") }].concat(
-				(buyers || []).map((b) => ({ value: b.user, label: `${b.full_name} — ${b.rol}` }))
+				(buyers || []).map((x) => ({ value: x.user, label: `${x.full_name} — ${x.rol}` }))
+			);
+			const fields = [
+				{
+					fieldtype: "HTML",
+					fieldname: "resumen",
+					options: `<div class="cf2-gen-summary">
+						<div><span>${__("Compras por faltantes")}</span><strong>${money(t.budget)}</strong><small>${t.compra} ${__("líneas")}</small></div>
+						<div><span>${__("Compras para Bodega")}</span><strong>${money(b.budget)}</strong><small>${b.count} ${__("líneas")}</small></div>
+						<div><span>${__("Presupuesto general")}</span><strong>${money(t.budget + b.budget)}</strong></div>
+						<div><span>${__("Productos")}</span><strong>${productos.size}</strong></div>
+						<div><span>${__("Proveedores")}</span><strong>${proveedores.size}</strong></div>
+					</div>
+					<div class="cf2-gen-note">${__(
+						"Una sola hoja, agrupada por proveedor. El mismo producto con igual proveedor, unidad y precio sale en una sola línea. La hoja no cierra faltantes ni mueve inventario."
+					)}</div>`,
+				},
+			];
+			if ((sheets || []).length) {
+				fields.push({
+					fieldtype: "Select",
+					fieldname: "destino",
+					label: __("Destino"),
+					options: [{ value: "", label: __("Nueva hoja de compras") }].concat(
+						sheets.map((h) => ({ value: h.name, label: __("Agregar a {0} ({1} · {2})", [h.name, h.generada_en_label, money(h.presupuesto_total)]) }))
+					),
+					description: __("Solo hojas «Por comprar». Quedará registrado quién y cuándo agregó."),
+				});
+			}
+			fields.push(
+				{ fieldtype: "Select", fieldname: "comprador", label: __("Comprador"), options, depends_on: "eval:!doc.destino" },
+				{ fieldtype: "Small Text", fieldname: "observaciones", label: __("Observaciones (opcional)") }
 			);
 			const dialog = new frappe.ui.Dialog({
 				title: __("Generar hoja de compras"),
-				fields: [
-					{
-						fieldtype: "HTML",
-						fieldname: "resumen",
-						options: `<div class="cf2-gen-summary">
-							<div><span>${__("Faltantes")}</span><strong>${names.length}</strong></div>
-							<div><span>${__("Presupuesto")}</span><strong>${money(budget)}</strong></div>
-						</div>
-						<div class="cf2-gen-note">${__("La hoja no cierra faltantes ni mueve inventario. Los faltantes quedan «Por comprar».")}</div>`,
-					},
-					{ fieldtype: "Select", fieldname: "comprador", label: __("Comprador"), options },
-					{ fieldtype: "Small Text", fieldname: "observaciones", label: __("Observaciones (opcional)") },
-				],
+				fields,
 				primary_action_label: __("Generar hoja"),
 				primary_action: (values) => {
 					if (this._generating) return;
 					this._generating = true;
 					dialog.get_primary_btn().prop("disabled", true);
-					this.call(
-						"generar_hoja",
-						{ gestiones: names, comprador: values.comprador || "", observaciones: values.observaciones || "", client_request_id: request_id },
-						{ freeze: true, freeze_message: __("Generando hoja de compras…") }
-					)
-						.then((res) => {
-							dialog.hide();
-							names.forEach((n) => this.selection.delete(n));
-							this.load_gestion();
-							this.show_generated(res);
-						})
-						.catch(() => this.load_gestion())
+					const call = values.destino
+						? this.call("agregar_a_hoja", { hoja: values.destino, compras_bodega: bodega, observacion: values.observaciones || "" }, { type: "POST", freeze: true, freeze_message: __("Agregando a la hoja…") })
+						: this.call(
+								"generar_hoja",
+								{ gestiones: names, compras_bodega: bodega, comprador: values.comprador || "", observaciones: values.observaciones || "", client_request_id: request_id },
+								{ freeze: true, freeze_message: __("Generando hoja de compras…") }
+						  );
+					call.then((res) => {
+						dialog.hide();
+						names.forEach((n) => this.selection.delete(n));
+						bodega.forEach((n) => this.selection_bodega.delete(n));
+						this.load();
+						this.show_generated(res);
+					})
+						.catch(() => this.load())
 						.finally(() => {
 							this._generating = false;
 							dialog.get_primary_btn().prop("disabled", false);
@@ -890,10 +1254,11 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 							<div class="cf2-gen-ok-sub">${esc(res.generada_en_label)} · ${esc(res.comprador_nombre || __("Sin comprador asignado"))}</div>
 						</div>
 						<div class="cf2-gen-summary">
-							<div><span>${__("Faltantes")}</span><strong>${cint(res.total_lineas)}</strong></div>
+							<div><span>${__("Líneas")}</span><strong>${cint(res.total_lineas)}</strong></div>
 							<div><span>${__("Referencias")}</span><strong>${cint(res.total_referencias)}</strong></div>
 							<div><span>${__("Proveedores")}</span><strong>${cint(res.total_proveedores)}</strong></div>
 							<div><span>${__("Presupuesto")}</span><strong>${money(res.presupuesto_total)}</strong></div>
+							<div><span>${__("Faltantes / Bodega")}</span><strong>${money(res.total_faltantes)} · ${money(res.total_bodega)}</strong></div>
 						</div>
 						<div class="cf2-sheet-actions">${sheet_buttons_html(res.name)}</div>`,
 				},
@@ -914,6 +1279,7 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 			const action = $btn.data("sheet-action");
 			if (action === "ver") this.view_sheet(hoja);
 			else if (action === "imprimir") this.print_sheet(hoja);
+			else if (action === "anexo") this.print_sheet(hoja, true);
 			else if (action === "pdf") this.download_sheet(hoja, $btn);
 			else if (action === "compartir") this.share_sheet(hoja);
 			else if (action === "comprador") this.reassign_sheet(hoja);
@@ -952,9 +1318,9 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 		});
 	}
 
-	print_sheet(hoja) {
+	print_sheet(hoja, anexo) {
 		const win = window.open("", "_blank");
-		this.call("get_hoja_html", { hoja }).then((r) => {
+		this.call("get_hoja_html", { hoja, anexo: anexo ? 1 : 0 }).then((r) => {
 			if (!win) {
 				frappe.msgprint(__("El navegador bloqueó la ventana de impresión. Permite ventanas emergentes para este sitio."));
 				return;
@@ -1179,6 +1545,7 @@ function sheet_buttons_html(hoja, compact, mini, no_view) {
 		${compact && !no_view ? `<button type="button" class="${cls}" data-sheet-action="ver" data-hoja="${h}" title="${__("Ver hoja")}">${icon("eye", "fg-icon-sm")}${label(__("VER HOJA"))}</button>` : ""}
 		<button type="button" class="${cls}" data-sheet-action="imprimir" data-hoja="${h}" title="${__("Imprimir")}">${icon("printer", "fg-icon-sm")}${label(__("IMPRIMIR"))}</button>
 		<button type="button" class="${cls}" data-sheet-action="pdf" data-hoja="${h}" title="${__("Descargar PDF")}">${icon("download", "fg-icon-sm")}${label(__("DESCARGAR PDF"))}</button>
+		<button type="button" class="${cls}" data-sheet-action="anexo" data-hoja="${h}" title="${__("Imprimir con anexo de clientes y pedidos")}">${icon("list", "fg-icon-sm")}${label(__("ANEXO CLIENTES"))}</button>
 		<button type="button" class="${cls}" data-sheet-action="compartir" data-hoja="${h}" title="${__("Compartir")}">${icon("share-2", "fg-icon-sm")}${label(__("COMPARTIR"))}</button>`;
 }
 
@@ -1189,7 +1556,26 @@ function selectable_row(r) {
 }
 
 function sel_value(r) {
-	return { total: flt(r.valor_total_estimado), compra: !!r.seleccionable, produccion: !!r.produccion };
+	return {
+		total: flt(r.valor_total_estimado),
+		compra: !!r.seleccionable,
+		produccion: !!r.produccion,
+		item_code: r.item_code,
+		prov: String(r.proveedor_texto || "").trim().toLowerCase(),
+	};
+}
+
+function bodega_sel_value(r) {
+	return { total: flt(r.valor_total_estimado), item_code: r.item_code, prov: String(r.proveedor_texto || "").trim().toLowerCase() };
+}
+
+function bodega_totals(selection) {
+	const t = { count: 0, budget: 0 };
+	selection.forEach((v) => {
+		t.count += 1;
+		t.budget += flt(v.total);
+	});
+	return t;
 }
 
 function selection_totals(selection) {

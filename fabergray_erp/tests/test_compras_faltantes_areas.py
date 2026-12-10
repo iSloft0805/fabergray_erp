@@ -271,7 +271,9 @@ class TestComprasFaltantesAreas(ComprasTestBase):
 		self.assertIn('{ key: "varios", label: __("VARIOS")', js)
 		self.assertIn('area: "liquidos"', js)
 		self.assertNotIn("Gestionar compra", js)  # VARIOS keeps inline editing, no extra screen
-		self.assertEqual(set(re.findall(r'data-col="([a-z_]+)"', js)), {"prov", "valor"})
+		# shortages (LÍQUIDOS and VARIOS): only supplier + unit cost are typed
+		shortage = js.split("render_row_html(r, child) {", 1)[1].split("render_group_html(g) {", 1)[0]
+		self.assertEqual(set(re.findall(r'data-col="([a-z_]+)"', shortage)), {"prov", "valor"})
 		self.assertIn('"enviar_a_produccion"', js)
 		self.assertIn('"devolver_a_compra"', js)
 		# production actions only exist where the server says so (LÍQUIDOS rows)

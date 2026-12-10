@@ -19,6 +19,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint
 
+from fabergray_erp import compras_bodega_service as bsvc
 from fabergray_erp import compras_faltantes_service as svc
 
 
@@ -93,13 +94,69 @@ def get_compradores():
 	return svc.buyer_candidates()
 
 
+# -- Gestión de Bodega (compras adicionales para el inventario) -------------------
+
+
+@frappe.whitelist()
+def get_compras_bodega(filters=None, start=0, page_length=50):
+	svc._require_manager()
+	return bsvc.list_rows(_filters(filters), start, page_length)
+
+
+@frappe.whitelist()
+def get_resumen_bodega():
+	svc._require_manager()
+	return bsvc.summary()
+
+
+@frappe.whitelist()
+def buscar_productos(txt=None):
+	svc._require_manager()
+	return bsvc.search_products(txt)
+
+
+@frappe.whitelist(methods=["POST"])
+def agregar_producto_bodega(item_code):
+	svc._require_manager()
+	return _tx(bsvc.add_product, item_code)
+
+
+@frappe.whitelist(methods=["POST"])
+def guardar_compras_bodega(rows):
+	svc._require_manager()
+	return _tx(bsvc.save_rows, _list_arg(rows))
+
+
+@frappe.whitelist(methods=["POST"])
+def eliminar_compra_bodega(compra):
+	svc._require_manager()
+	return _tx(bsvc.delete_row, compra)
+
+
 # -- Hojas de compras ---------------------------------------------------------
 
 
 @frappe.whitelist(methods=["POST"])
-def generar_hoja(gestiones, comprador=None, observaciones=None, client_request_id=None):
+def generar_hoja(gestiones=None, comprador=None, observaciones=None, client_request_id=None, compras_bodega=None):
+	"""ONE sheet for shortages (gestiones) and/or Bodega replenishment."""
 	svc._require_manager()
-	return _tx(svc.generate_sheet, _list_arg(gestiones), comprador, observaciones, client_request_id)
+	return _tx(
+		svc.generate_sheet, _list_arg(gestiones), comprador, observaciones, client_request_id, _list_arg(compras_bodega)
+	)
+
+
+@frappe.whitelist()
+def get_hojas_editables():
+	svc._require_manager()
+	return svc.editable_sheets()
+
+
+@frappe.whitelist(methods=["POST"])
+def agregar_a_hoja(hoja, compras_bodega, observacion=None):
+	"""Authorized + audited: Bodega replenishment added to a sheet still
+	"Por comprar" (never one in purchase, closed or voided)."""
+	svc._require_manager()
+	return _tx(svc.add_to_sheet, hoja, _list_arg(compras_bodega), observacion)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -131,20 +188,21 @@ def _readable_sheet(hoja):
 
 
 @frappe.whitelist()
-def get_hoja_html(hoja):
-	"""VER HOJA / IMPRIMIR: the same HTML the PDF is built from."""
+def get_hoja_html(hoja, anexo=0):
+	"""VER HOJA / IMPRIMIR: the same HTML the PDF is built from (anexo=1
+	adds the clients / orders annex)."""
 	doc = _readable_sheet(hoja)
-	return {"name": doc.name, "html": svc.render_sheet_html(doc), "resultado": svc.sheet_result(doc.name)}
+	return {"name": doc.name, "html": svc.render_sheet_html(doc, anexo=bool(cint(anexo))), "resultado": svc.sheet_result(doc.name)}
 
 
 @frappe.whitelist()
-def download_hoja_pdf(hoja, preview=0):
+def download_hoja_pdf(hoja, preview=0, anexo=0):
 	"""DESCARGAR PDF (attachment) / preview=1 inline. Reprinting never
 	creates a new sheet: it renders the frozen lines again."""
 	from frappe.utils.pdf import get_pdf
 
 	doc = _readable_sheet(hoja)
-	html = svc.render_sheet_html(doc)
+	html = svc.render_sheet_html(doc, anexo=bool(cint(anexo)))
 	pdf = get_pdf(html, dict(svc.PDF_OPTIONS))
 	frappe.local.response.filename = f"Hoja-de-Compras-{doc.name}.pdf"
 	frappe.local.response.filecontent = pdf

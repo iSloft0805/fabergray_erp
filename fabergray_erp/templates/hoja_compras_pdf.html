@@ -1,121 +1,115 @@
 <!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><title>Hoja de Compras {{ hoja.name | e }}</title>
 <style>
-@page { size: Letter; margin: 10mm 10mm 12mm 10mm; }
+/* Compact purchase sheet: Letter portrait, 8 mm margins, 8.5 pt, black & white. */
+@page { size: Letter portrait; margin: 8mm 8mm 9mm 8mm; }
 * { box-sizing: border-box; }
-body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: #1d2939; font-size: 8.6pt; margin: 0; }
+body { font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 8.5pt; line-height: 1.15; margin: 0; }
 table { width: 100%; border-collapse: collapse; }
-.hc-head td { vertical-align: middle; }
-.hc-brand { width: 34%; }
-.hc-brand .word { font-size: 17pt; font-weight: 800; color: #0b3a82; letter-spacing: .5px; }
-.hc-brand svg { width: 30px; height: 30px; vertical-align: -7px; margin-right: 6px; }
-.hc-title { text-align: center; border-left: 1.5px solid #0b3a82; }
-.hc-title h1 { margin: 0; font-size: 15pt; letter-spacing: 1px; color: #0b3a82; }
-.hc-title div { font-size: 9pt; font-weight: 600; color: #475467; }
-.hc-box { width: 32%; }
-.hc-box table { border: 1.2px solid #0b3a82; }
-.hc-box td { padding: 2px 6px; font-size: 7.6pt; border-top: 1px solid #d0d5dd; }
-.hc-box .num { font-size: 11pt; font-weight: 800; text-align: center; color: #0b3a82; border-top: none; }
-.hc-box .l { color: #475467; font-weight: 700; width: 42%; }
-.hc-void { margin: 6px 0 0; border: 1.5px solid #1d2939; padding: 4px 8px; font-weight: 800; text-align: center; letter-spacing: 1px; }
-.hc-meta { margin: 6px 0 6px; border: 1px solid #d0d5dd; }
-.hc-meta td { padding: 4px 7px; font-size: 8pt; }
-.hc-meta .l { color: #475467; font-weight: 700; white-space: nowrap; width: 1%; }
-.hc-meta .v { border-bottom: 1px solid #98a2b3; }
-.hc-items { border: 1px solid #98a2b3; }
-.hc-items thead { display: table-header-group; }
-.hc-items tr { page-break-inside: avoid; }
-.hc-items th { background: #0b3a82; color: #fff; font-size: 7.6pt; padding: 4px 5px; text-align: left; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.hc-items td { padding: 3px 5px; border-top: 1px solid #e4e7ec; vertical-align: top; }
-.c-n { width: 22px; text-align: center; }
-.c-q { width: 62px; text-align: right; white-space: nowrap; }
-.c-m { width: 72px; text-align: right; white-space: nowrap; }
-.c-t { width: 82px; text-align: right; white-space: nowrap; font-weight: 700; }
-.c-x { width: 30px; text-align: center; }
-.chk { display: inline-block; width: 12px; height: 12px; border: 1.3px solid #344054; }
-.prov td { background: #eef2f8; font-weight: 800; color: #0b3a82; font-size: 8pt; border-top: 1.5px solid #0b3a82; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.prov .sub { float: right; font-weight: 700; color: #344054; }
-.prod { font-weight: 700; }
-.uom { font-size: 6.8pt; color: #475467; }
-.cli { font-size: 7.6pt; }
-.cli .ped { color: #475467; }
-.solved { text-decoration: line-through; color: #667085; }
-.solved-note { font-size: 6.8pt; font-weight: 700; color: #1d2939; text-decoration: none; }
-.hc-sum { margin-top: 7px; border: 1px solid #98a2b3; page-break-inside: avoid; }
-.hc-sum td { padding: 5px 8px; vertical-align: middle; }
-.hc-sum .k { font-size: 7pt; color: #475467; font-weight: 700; text-transform: uppercase; }
-.hc-sum .v { font-size: 11pt; font-weight: 800; }
-.hc-sum .v-units { font-size: 9pt; }
-.hc-sum .budget { background: #0b3a82; color: #fff; text-align: right; width: 34%; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.hc-sum .budget .k { color: #dbe6f6; }
-.hc-sum .budget .v { font-size: 14pt; }
-.hc-close { page-break-inside: avoid; margin-top: 8px; }
-.obs-text { min-height: 16px; border-bottom: 1px solid #98a2b3; padding: 2px 0; white-space: pre-wrap; }
-.obs-line { border-bottom: 1px solid #98a2b3; height: 16px; }
-.sig td { width: 50%; text-align: center; padding-top: 26px; }
-.sig .line { border-top: 1px solid #1d2939; margin: 0 18px 2px; }
-.sig .t { font-weight: 700; font-size: 8pt; }
-.sig .s { font-size: 7pt; color: #475467; }
-.foot { margin-top: 6px; font-size: 6.6pt; color: #667085; text-align: center; }
+.hd td { vertical-align: bottom; padding: 0 0 3px; border-bottom: 1.5px solid #000; }
+.hd .brand { font-size: 12pt; font-weight: 800; letter-spacing: .4px; white-space: nowrap; }
+.hd .brand svg { width: 16px; height: 16px; vertical-align: -3px; margin-right: 3px; }
+.hd .title { font-size: 10pt; font-weight: 800; text-align: center; }
+.hd .meta { text-align: right; font-size: 7.6pt; white-space: nowrap; }
+.hd .meta b { font-size: 9.5pt; }
+.sub { font-size: 7.4pt; margin: 2px 0 4px; }
+.sub span { margin-right: 10px; }
+.void { border: 1.5px solid #000; padding: 2px 6px; font-weight: 800; text-align: center; margin: 3px 0; }
+.it thead { display: table-header-group; }
+.it tfoot { display: table-row-group; }
+.it tr { page-break-inside: avoid; break-inside: avoid; }
+.it th { font-size: 7.2pt; text-align: left; padding: 2px 3px; border-top: 1px solid #000; border-bottom: 1px solid #000; }
+.it td { padding: 1.5px 3px; border-bottom: .5px solid #bbb; vertical-align: top; }
+.c-x { width: 14px; padding-left: 1px !important; padding-right: 1px !important; }
+.chk { display: inline-block; width: 9px; height: 9px; border: 1px solid #000; margin-top: 1px; }
+.c-n { text-align: right; white-space: nowrap; width: 50px; }
+.c-m { text-align: right; white-space: nowrap; width: 62px; }
+.c-t { text-align: right; white-space: nowrap; width: 70px; font-weight: 700; }
+.uom { font-size: 6.6pt; color: #333; }
+.dim { color: #555; }
+.prov td { padding: 3px 3px 1px; border-bottom: 1px solid #000; font-size: 7.6pt; font-weight: 800; text-transform: uppercase; }
+.prov .r { float: right; font-weight: 700; text-transform: none; }
+.solved { text-decoration: line-through; }
+.sum { margin-top: 4px; page-break-inside: avoid; }
+.sum td { padding: 2px 4px; border-top: 1px solid #000; font-size: 8pt; }
+.sum .k { font-weight: 700; }
+.sum .grand { font-size: 10pt; font-weight: 800; text-align: right; }
+.close { margin-top: 6px; page-break-inside: avoid; font-size: 7.4pt; }
+.close .obs { border-bottom: .5px solid #000; min-height: 12px; padding: 1px 0; white-space: pre-wrap; }
+.sig td { width: 50%; padding: 14px 10px 0; text-align: center; font-size: 7.2pt; }
+.sig .ln { border-top: .8px solid #000; padding-top: 1px; }
+.foot { margin-top: 3px; font-size: 6.4pt; color: #444; text-align: center; }
+.annex { page-break-before: always; }
+.annex h2 { font-size: 9.5pt; margin: 0 0 3px; border-bottom: 1.5px solid #000; padding-bottom: 2px; }
+.annex .p td { font-weight: 700; border-bottom: .5px solid #000; padding-top: 3px; }
+.annex .c td { padding-left: 14px; color: #222; }
 </style></head><body>
 
-<table class="hc-head"><tr>
-	<td class="hc-brand"><svg viewBox="0 0 24 24" fill="none" stroke="#0b3a82" stroke-width="2" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/></svg><span class="word">FABRIGRAY</span></td>
-	<td class="hc-title"><h1>HOJA DE COMPRAS</h1><div>Faltantes del día</div></td>
-	<td class="hc-box"><table>
-		<tr><td class="num" colspan="2">No. {{ hoja.name | e }}</td></tr>
-		<tr><td class="l">FECHA Y HORA</td><td>{{ generada_en }}</td></tr>
-		<tr><td class="l">GENERADA POR</td><td>{{ generada_por | e }} (Jefe de Bodega)</td></tr>
-		<tr><td class="l">ORIGEN</td><td>Faltantes de Bodega</td></tr>
-	</table></td>
+<table class="hd"><tr>
+	<td class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.2" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/></svg>FABRIGRAY</td>
+	<td class="title">HOJA DE COMPRAS</td>
+	<td class="meta"><b>No. {{ hoja.name | e }}</b><br>{{ generada_en }}</td>
 </tr></table>
-{% if anulada %}<div class="hc-void">HOJA ANULADA — {{ anulada_en }} — NO COMPRAR</div>{% endif %}
+<div class="sub">
+	<span>Generada por: <b>{{ generada_por | e }}</b></span>
+	<span>Comprador: <b>{{ (comprador or "________________") | e }}</b></span>
+	<span>{{ referencias }} producto{{ "s" if referencias != 1 else "" }} · {{ proveedores }} proveedor{{ "es" if proveedores != 1 else "" }}</span>
+</div>
+{% if anulada %}<div class="void">HOJA ANULADA — {{ anulada_en }} — NO COMPRAR</div>{% endif %}
 
-<table class="hc-meta"><tr>
-	<td class="l">Comprador:</td><td class="v">{{ (comprador or "") | e }}&nbsp;</td>
-	<td class="l">Entrega estimada:</td><td class="v">&nbsp;</td>
-</tr></table>
-
-<table class="hc-items">
+<table class="it">
 	<thead><tr>
-		<th class="c-n">#</th><th>Producto</th><th>Cliente / Pedido</th><th class="c-q">Cant.</th>
-		<th>Proveedor (dónde comprar)</th><th class="c-m">Vlr. Unit.</th><th class="c-t">Total</th><th class="c-x">✓</th>
+		<th class="c-x">✓</th><th>Producto</th><th class="c-n">Faltantes</th><th class="c-n">Bodega</th>
+		<th class="c-n">Cant. total</th><th class="c-m">Vlr. unit.</th><th class="c-t">Total</th>
 	</tr></thead>
 	<tbody>
 	{% for block in blocks %}
-		<tr class="prov"><td colspan="8">{{ (block.proveedor or "") | upper | e }} <span class="sub">{{ block.referencias }} referencia{{ "s" if block.referencias != 1 else "" }} · {{ block.subtotal }}</span></td></tr>
+		<tr class="prov"><td colspan="7">{{ (block.proveedor or "") | e }}<span class="r">{{ block.referencias }} ref. · {{ block.subtotal }}</span></td></tr>
 		{% for row in block.rows %}
 		<tr>
-			<td class="c-n">{{ row.n }}</td>
-			<td class="prod{% if row.solucionado %} solved{% endif %}">{{ row.item_name | e }}{% if row.solucionado %} <span class="solved-note">(FALTANTE SOLUCIONADO — NO COMPRAR)</span>{% endif %}</td>
-			<td class="cli">
-				{% for c in row.clientes %}{% if not loop.first %}<br>{% endif %}<span{% if c.solucionado %} class="solved"{% endif %}>{{ c.customer_name | e }} <span class="ped">#{{ c.pedido | e }}</span>{% if row.clientes|length > 1 %} · {{ c.qty }}{% endif %}</span>{% endfor %}
-			</td>
-			<td class="c-q">{{ row.qty }} <span class="uom">{{ row.uom | upper | e }}</span></td>
-			<td>{{ row.proveedor | e }}</td>
+			<td class="c-x"><span class="chk"></span></td>
+			<td class="{% if row.solucionado %}solved{% endif %}">{{ row.item_name | e }}{% if row.solucionado %} <b>(FALTANTE SOLUCIONADO — NO COMPRAR)</b>{% endif %}</td>
+			<td class="c-n">{{ row.qty_faltantes }}</td>
+			<td class="c-n">{{ row.qty_bodega }}</td>
+			<td class="c-n"><b>{{ row.qty }}</b> <span class="uom">{{ row.uom | e }}</span></td>
 			<td class="c-m">{{ row.valor_unitario }}</td>
 			<td class="c-t">{{ row.total }}</td>
-			<td class="c-x"><span class="chk"></span></td>
 		</tr>
 		{% endfor %}
 	{% endfor %}
 	</tbody>
 </table>
 
-<table class="hc-sum"><tr>
-	<td><div class="k">Total de referencias</div><div class="v">{{ referencias }}</div></td>
-	<td><div class="k">Total de unidades</div><div class="v v-units">{{ (unidades or "") | upper | e }}</div></td>
-	<td><div class="k">Proveedores</div><div class="v">{{ proveedores }}</div></td>
-	<td class="budget"><div class="k">Presupuesto de compra</div><div class="v">{{ presupuesto }}</div></td>
+<table class="sum"><tr>
+	<td><span class="k">Faltantes de pedidos:</span> {{ total_faltantes }}</td>
+	<td><span class="k">Compras para Bodega:</span> {{ total_bodega }}</td>
+	<td class="grand">PRESUPUESTO GENERAL: {{ presupuesto }}</td>
 </tr></table>
 
-<div class="hc-close">
-	<div style="font-weight:700; margin-bottom:2px;">Observaciones:</div>
-	{% if hoja.observaciones %}<div class="obs-text">{{ hoja.observaciones | e }}</div>{% else %}<div class="obs-line"></div><div class="obs-line"></div>{% endif %}
+<div class="close">
+	<b>Observaciones:</b>
+	<div class="obs">{{ (hoja.observaciones or "") | e }}</div>
 	<table class="sig"><tr>
-		<td><div class="line"></div><div class="t">Entregado por</div><div class="s">Jefe de Bodega — {{ generada_por | e }}</div></td>
-		<td><div class="line"></div><div class="t">Recibido por</div><div class="s">Comprador{% if comprador %} — {{ comprador | e }}{% endif %}</div></td>
+		<td><div class="ln">Entregado por — {{ generada_por | e }}</div></td>
+		<td><div class="ln">Recibido por — Comprador{% if comprador %} {{ comprador | e }}{% endif %}</div></td>
 	</tr></table>
-	<div class="foot">{{ hoja.name | e }} · Generada el {{ generada_en }} (hora de Bogotá) · Impresa el {{ impreso_en }} · La reimpresión no crea una hoja nueva</div>
+	<div class="foot">{{ hoja.name | e }} · Generada {{ generada_en }} (hora de Bogotá) · Impresa el {{ impreso_en }} · La reimpresión no crea una hoja nueva</div>
 </div>
+
+{% if anexo %}
+<div class="annex">
+	<h2>ANEXO — Clientes y pedidos de los faltantes ({{ hoja.name | e }})</h2>
+	<table class="it">
+		<thead><tr><th>Producto / Cliente</th><th>Pedido</th><th class="c-n">Cantidad</th></tr></thead>
+		<tbody>
+		{% for row in annex %}
+			<tr class="p"><td colspan="2">{{ row.item_name | e }} <span class="dim">· {{ (row.proveedor or "") | e }}</span></td><td class="c-n">{{ row.qty_faltantes }} <span class="uom">{{ row.uom | e }}</span></td></tr>
+			{% for c in row.clientes %}
+			<tr class="c"><td class="{% if c.solucionado %}solved{% endif %}">{{ c.customer_name | e }}</td><td>#{{ c.pedido | e }}</td><td class="c-n">{{ c.qty }}</td></tr>
+			{% endfor %}
+		{% endfor %}
+		</tbody>
+	</table>
+</div>
+{% endif %}
 </body></html>

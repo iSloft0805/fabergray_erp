@@ -500,11 +500,14 @@ class TestComprasFaltantesFase1(ComprasTestBase):
 		for r in (r1, r2):
 			self._plan(r.name, "Papelera Central", 4100)
 		hoja = self._generate([self._gestion(r1.name).name, self._gestion(r2.name).name])["name"]
-		ctx = svc.print_context(frappe.get_doc("Hoja de Compras", hoja))
+		ctx = svc.print_context(frappe.get_doc("Hoja de Compras", hoja), anexo=True)
 		row = ctx["blocks"][0]["rows"][0]
 		self.assertEqual(row["qty"], "5")
-		self.assertEqual(len(row["clientes"]), 1)
-		self.assertEqual(row["clientes"][0]["qty"], "5")
+		# compact sheet: the customer detail lives in the optional annex
+		self.assertNotIn("clientes", row)
+		(annexed,) = ctx["annex"]
+		self.assertEqual(len(annexed["clientes"]), 1)
+		self.assertEqual(annexed["clientes"][0]["qty"], "5")
 
 	def test_23_pdf_endpoint_uses_letter_and_frozen_html(self):
 		_r, g = self._prepared()

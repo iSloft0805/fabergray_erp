@@ -642,7 +642,15 @@ def selectable_names(filters, cap=MAX_LINES_PER_SHEET):
 	)
 	selected = [r for r in _decorate(rows) if r["seleccionable"]][: cint(cap)]
 	return {
-		"items": [{"name": r["name"], "total": r["valor_total_estimado"]} for r in selected],
+		"items": [
+			{
+				"name": r["name"],
+				"total": r["valor_total_estimado"],
+				"item_code": r["item_code"],
+				"prov": (r["proveedor_texto"] or "").strip().lower(),
+			}
+			for r in selected
+		],
 		"presupuesto": flt(sum(r["valor_total_estimado"] for r in selected), 2),
 		"limite": cint(cap),
 	}
@@ -1086,6 +1094,22 @@ def _validate_buyer(user):
 # ---------------------------------------------------------------------------
 
 
+ORIGEN_FALTANTE = "Faltante de pedido"
+ORIGEN_BODEGA = "Compra para inventario"
+
+
+def _is_bodega(line):
+	return (line.get("origen") or ORIGEN_FALTANTE) == ORIGEN_BODEGA
+
+
+def _set_sheet_totals(hoja):
+	lines = [line for line in hoja.lineas if line.estado_linea != LINEA_RETIRADA]
+	hoja.presupuesto_total, hoja.resumen_unidades, hoja.total_referencias, hoja.total_proveedores = _sheet_totals(lines)
+	hoja.total_bodega = flt(sum(flt(line.valor_total) for line in lines if _is_bodega(line)), 2)
+	hoja.total_faltantes = flt(flt(hoja.presupuesto_total) - flt(hoja.total_bodega), 2)
+	hoja.total_lineas = len(lines)
+
+
 def _sheet_totals(lines):
 	presupuesto = flt(sum(flt(line.valor_total) for line in lines), 2)
 	por_unidad = {}
@@ -1100,7 +1124,10 @@ def _sheet_totals(lines):
 
 def _consolidate(lines):
 	"""Printed rows: same product + unit + supplier + unit cost become one
-	row with the per-customer breakdown (never two different units)."""
+	row (never two different units, suppliers or prices) -- shortage lines
+	and Bodega replenishment lines alike: 25 for orders + 50 for stock = one
+	row of 75. The lines themselves stay separate (the distribution per
+	origin / order is kept for the buyer and reception phases)."""
 	rows = {}
 	for line in lines:
 		key = (line.proveedor_clave, line.item_code, line.stock_uom or "", flt(line.valor_unitario, 2))
@@ -1108,12 +1135,18 @@ def _consolidate(lines):
 	return rows
 
 
-def generate_sheet(gestiones, comprador=None, observaciones=None, client_request_id=None):
-	if not isinstance(gestiones, list) or not gestiones:
-		frappe.throw(_("Selecciona al menos un faltante."), SheetSelectionError)
-	gestiones = sorted({str(g) for g in gestiones if g})
-	if len(gestiones) > MAX_LINES_PER_SHEET:
-		frappe.throw(_("Una hoja admite máximo {0} faltantes.").format(MAX_LINES_PER_SHEET), SheetSelectionError)
+def generate_sheet(gestiones, comprador=None, observaciones=None, client_request_id=None, compras_bodega=None):
+	"""ONE sheet for shortages of orders (gestiones) and/or Bodega
+	replenishment (compras_bodega). Never closes a shortage, never moves
+	stock or accounting."""
+	from fabergray_erp import compras_bodega_service as bsvc
+
+	gestiones = sorted({str(g) for g in (gestiones or []) if g}) if isinstance(gestiones, list) else []
+	compras_bodega = sorted({str(c) for c in (compras_bodega or []) if c}) if isinstance(compras_bodega, list) else []
+	if not gestiones and not compras_bodega:
+		frappe.throw(_("Selecciona al menos un faltante o una compra para Bodega."), SheetSelectionError)
+	if len(gestiones) + len(compras_bodega) > MAX_LINES_PER_SHEET:
+		frappe.throw(_("Una hoja admite máximo {0} líneas.").format(MAX_LINES_PER_SHEET), SheetSelectionError)
 	client_request_id = (str(client_request_id or "").strip() or None)
 	if client_request_id and len(client_request_id) > 140:
 		frappe.throw(_("Id de solicitud inválido."))
@@ -1133,6 +1166,7 @@ def generate_sheet(gestiones, comprador=None, observaciones=None, client_request
 
 	locked = _lock_gestiones(gestiones)
 	fresh = _locked_rows(locked)
+	fresh_bodega = bsvc.locked_rows(bsvc.lock_rows(compras_bodega))
 	problems = []
 	for name in gestiones:
 		row = fresh.get(name)
@@ -1140,6 +1174,12 @@ def generate_sheet(gestiones, comprador=None, observaciones=None, client_request
 			problems.append(_("{0}: el faltante no existe.").format(name))
 		elif not row["seleccionable"]:
 			problems.append(f"{row['item_name']} ({row['customer_name'] or '—'}): {row['motivo']}")
+	for name in compras_bodega:
+		row = fresh_bodega.get(name)
+		if not row:
+			problems.append(_("{0}: la compra para Bodega no existe.").format(name))
+		elif not row["seleccionable"]:
+			problems.append(f"{row['item_name']} ({_('Bodega')}): {row['motivo']}")
 	if problems:
 		shown = problems[:10]
 		more = len(problems) - len(shown)
@@ -1171,10 +1211,11 @@ def generate_sheet(gestiones, comprador=None, observaciones=None, client_request
 		r.name: r
 		for r in frappe.get_all(
 			GESTION_DOCTYPE,
-			filters={"name": ["in", gestiones]},
+			filters={"name": ["in", gestiones or [""]]},
 			fields=["name", "customer", "reported_on"],
 		)
 	}
+	_append_bodega_lines(hoja, [fresh_bodega[n] for n in compras_bodega])
 	for row in ordered:
 		valor = flt(row["valor_unitario_estimado"], 2)
 		hoja.append(
@@ -1197,19 +1238,21 @@ def generate_sheet(gestiones, comprador=None, observaciones=None, client_request
 				"customer": snapshot[row["name"]].customer,
 				"customer_name": row["customer_name"],
 				"reported_on": snapshot[row["name"]].reported_on,
+				"origen": ORIGEN_FALTANTE,
 			},
 		)
-	hoja.presupuesto_total, hoja.resumen_unidades, hoja.total_referencias, hoja.total_proveedores = _sheet_totals(
-		hoja.lineas
-	)
-	hoja.total_lineas = len(hoja.lineas)
+	hoja.lineas.sort(key=lambda line: (line.proveedor_clave or "", line.item_name or "", 0 if not _is_bodega(line) else 1, line.customer_name or ""))
+	for idx, line in enumerate(hoja.lineas, start=1):
+		line.idx = idx
+	_set_sheet_totals(hoja)
 	try:
 		_insert(hoja)
 	except frappe.UniqueValidationError:
 		frappe.throw(
-			_("Uno de los faltantes ya está en otra hoja activa. Actualiza la lista e inténtalo de nuevo."),
+			_("Uno de los productos ya está en otra hoja activa. Actualiza la lista e inténtalo de nuevo."),
 			SheetSelectionError,
 		)
+	_mark_bodega_on_sheet(hoja.name, compras_bodega)
 
 	for row in ordered:
 		gestion = frappe.get_doc(GESTION_DOCTYPE, row["name"])
@@ -1217,6 +1260,112 @@ def generate_sheet(gestiones, comprador=None, observaciones=None, client_request
 		gestion.estado_compra = ESTADO_POR_COMPRAR
 		gestion.valor_total_estimado = flt(row["qty_pendiente"] * flt(row["valor_unitario_estimado"]), 2)
 		_save(gestion)
+	return sheet_result(hoja.name)
+
+
+def _append_bodega_lines(hoja, rows, added_by=None, added_on=None):
+	for row in rows:
+		valor = flt(row["valor_unitario_estimado"], 2)
+		hoja.append(
+			"lineas",
+			{
+				"origen": ORIGEN_BODEGA,
+				"compra_bodega": row["name"],
+				"bloqueo_activo": row["name"],  # unique: never on two active sheets
+				"estado_linea": LINEA_PENDIENTE,
+				"item_code": row["item_code"],
+				"item_name": row["item_name"],
+				"stock_uom": row["stock_uom"],
+				"cantidad": row["cantidad"],
+				"proveedor_texto": row["proveedor_texto"],
+				"proveedor_clave": normalize_supplier(row["proveedor_texto"]),
+				"valor_unitario": valor,
+				"valor_total": flt(flt(row["cantidad"]) * valor, 2),
+				"agregada_por": added_by,
+				"agregada_en": added_on,
+			},
+		)
+
+
+def _mark_bodega_on_sheet(hoja_name, names):
+	from fabergray_erp import compras_bodega_service as bsvc
+
+	for name in names:
+		doc = frappe.get_doc(bsvc.DOCTYPE, name)
+		doc.hoja_activa = hoja_name
+		doc.estado = bsvc.ESTADO_POR_COMPRAR
+		doc.valor_total_estimado = flt(flt(doc.cantidad) * flt(doc.valor_unitario_estimado), 2)
+		_save(doc)
+
+
+def editable_sheets():
+	"""Sheets that may still receive Bodega replenishment: "Por comprar"
+	(nothing bought on them yet), newest first."""
+	rows = frappe.get_all(
+		HOJA_DOCTYPE,
+		filters={"estado": HOJA_POR_COMPRAR},
+		fields=["name", "generada_en", "comprador_nombre", "presupuesto_total", "total_lineas"],
+		order_by="generada_en desc",
+		limit_page_length=50,
+	)
+	return [
+		{
+			"name": r.name,
+			"generada_en_label": fmt_bogota(r.generada_en),
+			"comprador_nombre": r.comprador_nombre or "",
+			"presupuesto_total": flt(r.presupuesto_total),
+			"total_lineas": cint(r.total_lineas),
+		}
+		for r in rows
+	]
+
+
+def add_to_sheet(name, compras_bodega, observacion=None):
+	"""Authorized, audited addition of Bodega replenishment to a sheet that
+	is still "Por comprar" (never one in purchase, closed or voided). The new
+	lines record who / when; the sheet gets a comment; totals recomputed."""
+	from fabergray_erp import compras_bodega_service as bsvc
+
+	compras_bodega = sorted({str(c) for c in (compras_bodega or []) if c})
+	if not compras_bodega:
+		frappe.throw(_("Selecciona al menos una compra para Bodega."), SheetSelectionError)
+	if not frappe.db.exists(HOJA_DOCTYPE, name):
+		frappe.throw(_("La hoja {0} no existe.").format(name), frappe.DoesNotExistError)
+	fresh = bsvc.locked_rows(bsvc.lock_rows(compras_bodega))
+	hoja = frappe.get_doc(HOJA_DOCTYPE, name, for_update=True)
+	if hoja.estado != HOJA_POR_COMPRAR:
+		frappe.throw(
+			_("Solo se puede agregar a una hoja «Por comprar». La hoja {0} está «{1}».").format(hoja.name, hoja.estado),
+			SheetStateError,
+		)
+	problems = []
+	for n in compras_bodega:
+		row = fresh.get(n)
+		if not row:
+			problems.append(_("{0}: la compra para Bodega no existe.").format(n))
+		elif not row["seleccionable"]:
+			problems.append(f"{row['item_name']}: {row['motivo']}")
+	if problems:
+		frappe.throw(_("No se agregó nada a la hoja:") + "<br>• " + "<br>• ".join(frappe.utils.escape_html(p) for p in problems[:10]), SheetSelectionError)
+	if len(hoja.lineas) + len(compras_bodega) > MAX_LINES_PER_SHEET:
+		frappe.throw(_("Una hoja admite máximo {0} líneas.").format(MAX_LINES_PER_SHEET), SheetSelectionError)
+	now = now_datetime()
+	_append_bodega_lines(hoja, [fresh[n] for n in compras_bodega], frappe.session.user, now)
+	_set_sheet_totals(hoja)
+	try:
+		_save(hoja)
+	except frappe.UniqueValidationError:
+		frappe.throw(_("Una de las compras ya está en otra hoja activa. Actualiza la lista."), SheetSelectionError)
+	_mark_bodega_on_sheet(hoja.name, compras_bodega)
+	hoja.add_comment(
+		"Info",
+		_("{0} agregó {1} compra(s) para el inventario de Bodega ({2}){3}.").format(
+			_user_fullname(frappe.session.user),
+			len(compras_bodega),
+			", ".join(fresh[n]["item_name"] for n in compras_bodega)[:500],
+			f" — {str(observacion).strip()[:300]}" if observacion and str(observacion).strip() else "",
+		),
+	)
 	return sheet_result(hoja.name)
 
 
@@ -1232,6 +1381,8 @@ def sheet_result(name, repeated=False):
 		"total_referencias": hoja.total_referencias,
 		"total_proveedores": hoja.total_proveedores,
 		"presupuesto_total": flt(hoja.presupuesto_total),
+		"total_faltantes": flt(hoja.total_faltantes),
+		"total_bodega": flt(hoja.total_bodega),
 		"resumen_unidades": hoja.resumen_unidades,
 		"repeated": bool(repeated),
 	}
@@ -1243,12 +1394,15 @@ def void_sheet(name, motivo):
 		frappe.throw(_("Escribe el motivo de la anulación (mínimo {0} caracteres).").format(MIN_MOTIVO_LEN))
 	if not frappe.db.exists(HOJA_DOCTYPE, name):
 		frappe.throw(_("La hoja {0} no existe.").format(name), frappe.DoesNotExistError)
-	gestion_names = frappe.get_all(
+	from fabergray_erp import compras_bodega_service as bsvc
+
+	active = frappe.get_all(
 		HOJA_LINEA_DOCTYPE,
 		filters={"parent": name, "parenttype": HOJA_DOCTYPE, "bloqueo_activo": ["is", "set"]},
-		pluck="gestion_faltante",
+		fields=["gestion_faltante", "compra_bodega"],
 	)
-	_lock_gestiones(gestion_names)
+	_lock_gestiones([x.gestion_faltante for x in active if x.gestion_faltante])
+	bsvc.lock_rows([x.compra_bodega for x in active if x.compra_bodega])
 	hoja = frappe.get_doc(HOJA_DOCTYPE, name, for_update=True)
 	if hoja.estado != HOJA_POR_COMPRAR:
 		frappe.throw(
@@ -1257,10 +1411,10 @@ def void_sheet(name, motivo):
 			),
 			SheetStateError,
 		)
-	released = []
+	released, released_bodega = [], []
 	for line in hoja.lineas:
 		if line.bloqueo_activo:
-			released.append(line.bloqueo_activo)
+			(released_bodega if _is_bodega(line) else released).append(line.bloqueo_activo)
 			line.bloqueo_activo = None
 			line.estado_linea = LINEA_RETIRADA
 	hoja.estado = HOJA_ANULADA
@@ -1275,6 +1429,15 @@ def void_sheet(name, motivo):
 			if gestion.estado_compra == ESTADO_POR_COMPRAR:
 				gestion.estado_compra = _plan_state(gestion)
 			_save(gestion)
+	# Bodega replenishment goes back to its own planning (same quantity,
+	# supplier and price), ready to be put on another sheet.
+	for compra_name in released_bodega:
+		compra = frappe.get_doc(bsvc.DOCTYPE, compra_name)
+		if compra.hoja_activa == hoja.name:
+			compra.hoja_activa = None
+			if compra.estado == bsvc.ESTADO_POR_COMPRAR:
+				compra.estado = bsvc._plan_state(compra)
+			_save(compra)
 	return sheet_result(hoja.name)
 
 
@@ -1340,16 +1503,20 @@ def list_sheets(filters, start=0, page_length=20):
 # ---------------------------------------------------------------------------
 
 PDF_TEMPLATE = "fabergray_erp/templates/hoja_compras_pdf.html"
-PDF_OPTIONS = {"page-size": "Letter", "margin-top": "10mm", "margin-bottom": "12mm", "margin-left": "10mm", "margin-right": "10mm"}
+PDF_OPTIONS = {"page-size": "Letter", "orientation": "Portrait", "margin-top": "8mm", "margin-bottom": "9mm", "margin-left": "8mm", "margin-right": "8mm"}
 
 
-def print_context(hoja):
+def print_context(hoja, anexo=False):
+	"""Compact sheet: suppliers in order, ONE row per product + unit + price
+	of each supplier with the quantity for orders (faltantes), for Bodega and
+	the total; subtotal per supplier and per origin, grand total. The
+	per-customer detail is only printed as the optional annex."""
 	lines = [line for line in hoja.lineas if line.estado_linea != LINEA_RETIRADA]
 	consolidated = _consolidate(lines)
 	suppliers = {}
 	for key, group in consolidated.items():
 		suppliers.setdefault(key[0], []).append(group)
-	blocks = []
+	blocks, annex = [], []
 	number = 0
 	for supplier_key in sorted(suppliers, key=lambda k: (k or "")):
 		groups = sorted(suppliers[supplier_key], key=lambda g: (g[0].item_name or "", g[0].item_code))
@@ -1358,22 +1525,26 @@ def print_context(hoja):
 		for group in groups:
 			number += 1
 			first = group[0]
-			qty = sum(flt(line.cantidad) for line in group)
+			qty_f = sum(flt(line.cantidad) for line in group if not _is_bodega(line))
+			qty_b = sum(flt(line.cantidad) for line in group if _is_bodega(line))
 			total = flt(sum(flt(line.valor_total) for line in group), 2)
 			subtotal += total
-			rows.append(
-				{
-					"n": number,
-					"item_name": first.item_name or first.item_code,
-					"uom": first.stock_uom or "",
-					"qty": fmt_qty(qty),
-					"proveedor": first.proveedor_texto,
-					"valor_unitario": fmt_money(first.valor_unitario),
-					"total": fmt_money(total),
-					"solucionado": all(line.estado_linea == LINEA_SOLUCIONADA for line in group),
-					"clientes": _customer_breakdown(group),
-				}
-			)
+			solved = [line for line in group if not _is_bodega(line)]
+			row = {
+				"n": number,
+				"item_name": first.item_name or first.item_code,
+				"item_code": first.item_code,
+				"uom": first.stock_uom or "",
+				"qty_faltantes": fmt_qty(qty_f) if qty_f else "",
+				"qty_bodega": fmt_qty(qty_b) if qty_b else "",
+				"qty": fmt_qty(qty_f + qty_b),
+				"valor_unitario": fmt_money(first.valor_unitario),
+				"total": fmt_money(total),
+				"solucionado": bool(solved) and not qty_b and all(line.estado_linea == LINEA_SOLUCIONADA for line in solved),
+			}
+			rows.append(row)
+			if anexo and solved:
+				annex.append(dict(row, proveedor=first.proveedor_texto, clientes=_customer_breakdown(solved)))
 		blocks.append(
 			{
 				"proveedor": groups[0][0].proveedor_texto,
@@ -1382,13 +1553,19 @@ def print_context(hoja):
 				"rows": rows,
 			}
 		)
+	total_bodega = flt(sum(flt(line.valor_total) for line in lines if _is_bodega(line)), 2)
+	total_faltantes = flt(sum(flt(line.valor_total) for line in lines if not _is_bodega(line)), 2)
 	return {
 		"hoja": hoja,
 		"blocks": blocks,
+		"annex": annex,
+		"anexo": bool(anexo),
 		"generada_en": fmt_bogota(hoja.generada_en),
 		"generada_por": hoja.generada_por_nombre or hoja.generada_por,
 		"comprador": hoja.comprador_nombre or "",
 		"presupuesto": fmt_money(hoja.presupuesto_total),
+		"total_faltantes": fmt_money(total_faltantes),
+		"total_bodega": fmt_money(total_bodega),
 		"referencias": hoja.total_referencias,
 		"proveedores": hoja.total_proveedores,
 		"unidades": hoja.resumen_unidades,
@@ -1412,8 +1589,8 @@ def _customer_breakdown(group):
 	return list(out.values())
 
 
-def render_sheet_html(hoja):
-	return frappe.render_template(PDF_TEMPLATE, print_context(hoja))
+def render_sheet_html(hoja, anexo=False):
+	return frappe.render_template(PDF_TEMPLATE, print_context(hoja, anexo=anexo))
 
 
 # ---------------------------------------------------------------------------

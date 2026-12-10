@@ -75,8 +75,12 @@ class TestComprasFaltantesUIContract(unittest.TestCase):
 		self.assertNotIn("dataset.original = $prov.val()", self.js)
 
 	def test_only_two_editable_inputs_per_row(self):
-		cols = set(re.findall(r'data-col="([a-z_]+)"', self.js))
-		self.assertEqual(cols, {"prov", "valor"})
+		# shortages: only supplier + unit cost (quantity comes from the order)
+		shortage = self.js.split("render_row_html(r, child) {", 1)[1].split("render_group_html(g) {", 1)[0]
+		self.assertEqual(set(re.findall(r'data-col="([a-z_]+)"', shortage)), {"prov", "valor"})
+		# Gestión de Bodega: the quantity to buy is typed too
+		bodega = self.js.split("render_bodega_row_html(r) {", 1)[1].split("bind_bodega() {", 1)[0]
+		self.assertEqual(set(re.findall(r'data-col="([a-z_]+)"', bodega)), {"cant", "prov", "valor"})
 
 	def test_generate_button_and_double_click_guard(self):
 		self.assertIn("GENERAR HOJA DE COMPRAS", self.js)

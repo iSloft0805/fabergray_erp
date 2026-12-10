@@ -3,7 +3,7 @@
  "allow_rename": 0,
  "autoname": "HC-.YYYY.-.#####",
  "creation": "2026-12-09 00:00:00.000000",
- "description": "Hoja de compras de faltantes. Solo la escribe fabergray_erp.compras_faltantes_service; generarla nunca cierra faltantes ni mueve inventario.",
+ "description": "Hoja de compras: faltantes de pedidos y compras adicionales para el inventario de Bodega. Solo la escribe fabergray_erp.compras_faltantes_service; generarla nunca cierra faltantes ni mueve inventario.",
  "doctype": "DocType",
  "editable_grid": 0,
  "engine": "InnoDB",
@@ -21,6 +21,8 @@
   "total_proveedores",
   "column_break_b",
   "presupuesto_total",
+  "total_faltantes",
+  "total_bodega",
   "resumen_unidades",
   "section_lineas",
   "lineas",
@@ -123,6 +125,18 @@
    "read_only": 1
   },
   {
+   "fieldname": "total_faltantes",
+   "fieldtype": "Currency",
+   "label": "Total compras por faltantes",
+   "read_only": 1
+  },
+  {
+   "fieldname": "total_bodega",
+   "fieldtype": "Currency",
+   "label": "Total compras para Bodega",
+   "read_only": 1
+  },
+  {
    "fieldname": "resumen_unidades",
    "fieldtype": "Data",
    "label": "Unidades por medida",
@@ -199,7 +213,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 00:00:00.000000",
+ "modified": "2026-12-10 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Fabrigray ERP",
  "name": "Hoja de Compras",

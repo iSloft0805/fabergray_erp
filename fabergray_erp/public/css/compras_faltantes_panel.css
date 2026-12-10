@@ -554,6 +554,71 @@
 	background: #fff5f5;
 }
 
+/* Gestión de Bodega (compras para el inventario) ---------------------- */
+.fg-cf2 .cf2-card--bodega {
+	border-top: 4px solid #0f766e;
+}
+
+.fg-cf2 .cf2-add-box {
+	margin: 0 0 12px;
+	padding: 10px;
+	border: 1px dashed #0f766e;
+	border-radius: var(--fg-radius-lg);
+	background: #f0fdfa;
+}
+
+.fg-cf2 .cf2-add-results {
+	display: flex;
+	flex-direction: column;
+	max-height: 260px;
+	overflow-y: auto;
+	margin-top: 6px;
+}
+
+.fg-cf2 .cf2-add-result {
+	appearance: none;
+	display: flex;
+	flex-direction: column;
+	text-align: left;
+	gap: 1px;
+	padding: 7px 10px;
+	border: 0;
+	border-bottom: 1px solid var(--fg-border);
+	background: #fff;
+	cursor: pointer;
+}
+
+.fg-cf2 .cf2-add-result:hover,
+.fg-cf2 .cf2-add-result:focus {
+	background: var(--fg-primary-tint);
+}
+
+.fg-cf2 .cf2-add-result small {
+	color: var(--fg-text-muted);
+	font-size: 0.74rem;
+}
+
+.fg-cf2 .cf2-c-qty {
+	width: 120px;
+	white-space: nowrap;
+}
+
+.fg-cf2 .cf2-c-qty .cf2-qty {
+	width: 78px;
+	text-align: right;
+}
+
+.fg-cf2 .cf2-sel-split {
+	color: var(--fg-text-muted);
+	font-size: 0.78rem;
+}
+
+.fg-cf2 .cf2-gen-summary small {
+	display: block;
+	color: var(--fg-text-muted);
+	font-size: 0.72rem;
+}
+
 /* Pagination ---------------------------------------------------------- */
 .fg-cf2 .cf2-pagination {
 	display: flex;

@@ -33,7 +33,13 @@ class TestJefeBodegaTabsContract(unittest.TestCase):
 		keys = re.findall(r'\{ key: "([a-z]+)", label: __\("([^"]+)"\)', self.js)
 		self.assertEqual(
 			keys,
-			[("gestion", "Gestión de faltantes"), ("hojas", "Hojas de compras"), ("pedidos", "Pedidos"), ("inventario", "Inventario")],
+			[
+				("gestion", "Gestión de faltantes"),
+				("bodega", "Gestión de Bodega"),
+				("hojas", "Hojas de compras"),
+				("pedidos", "Pedidos"),
+				("inventario", "Inventario"),
+			],
 		)
 		self.assertIn('this.tab = "gestion";', self.js)
 
@@ -51,6 +57,7 @@ class TestJefeBodegaTabsContract(unittest.TestCase):
 		self.assertNotIn("guardar_plan", self.js)  # no duplicated purchasing logic
 		self.assertNotIn("generar_hoja", self.js)
 		self.assertIn("this.panel.set_tab(tab)", self.js)
+		self.assertIn('const JB_PURCHASE_TABS = ["gestion", "bodega", "hojas"];', self.js)
 		# a refresh never destroys the component (selection/edits survive)
 		body = self.js.split("render_body() {", 1)[1].split("\n\t}\n", 1)[0]
 		self.assertNotIn("this.$body.html(", body)
