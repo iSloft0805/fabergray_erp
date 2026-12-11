@@ -1,0 +1,92 @@
+{
+ "actions": [],
+ "creation": "2026-12-11 12:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "module": "Fabrigray ERP",
+ "engine": "InnoDB",
+ "links": [],
+ "states": [],
+ "index_web_pages_for_search": 0,
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "doctype": "DocType",
+ "name": "Configuracion Operativa",
+ "issingle": 1,
+ "track_changes": 1,
+ "description": "Parámetros de planificación de FabriGray (Centro de Control Operativo).",
+ "fields": [
+  {
+   "fieldname": "zona_horaria",
+   "fieldtype": "Select",
+   "label": "Zona horaria de planificación",
+   "options": "America/Bogota",
+   "default": "America/Bogota",
+   "reqd": 1,
+   "description": "Día y hora de planificación de FabriGray. No cambia la zona horaria del sitio."
+  },
+  {
+   "fieldname": "dias_entregados_visibles",
+   "fieldtype": "Int",
+   "label": "Días de pedidos entregados visibles",
+   "default": "7",
+   "description": "Ventana del indicador «Entregados» del Centro de Control."
+  },
+  {
+   "fieldname": "sec_cap",
+   "fieldtype": "Section Break",
+   "label": "Capacidad operativa diaria",
+   "description": "Vacío = sin configurar. Nunca se calcula automáticamente."
+  },
+  {
+   "fieldname": "capacidad_bodega_pedidos",
+   "fieldtype": "Int",
+   "label": "Bodega: pedidos por día"
+  },
+  {
+   "fieldname": "capacidad_facturacion_pedidos",
+   "fieldtype": "Int",
+   "label": "Facturación: pedidos por día"
+  },
+  {
+   "fieldname": "col_cap",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "capacidad_recorridos_entregas",
+   "fieldtype": "Int",
+   "label": "Recorridos: entregas por día"
+  },
+  {
+   "fieldname": "capacidad_produccion_ordenes",
+   "fieldtype": "Int",
+   "label": "Producción: solicitudes por día"
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Coordinador de Operaciones",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "field_order": [
+  "zona_horaria",
+  "dias_entregados_visibles",
+  "sec_cap",
+  "capacidad_bodega_pedidos",
+  "capacidad_facturacion_pedidos",
+  "col_cap",
+  "capacidad_recorridos_entregas",
+  "capacidad_produccion_ordenes"
+ ]
+}

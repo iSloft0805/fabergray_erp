@@ -1,0 +1,111 @@
+{
+ "actions": [],
+ "creation": "2026-12-11 12:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "module": "Fabrigray ERP",
+ "engine": "InnoDB",
+ "links": [],
+ "states": [],
+ "index_web_pages_for_search": 0,
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "doctype": "DocType",
+ "name": "Seguimiento de Pedido Evento",
+ "istable": 1,
+ "editable_grid": 0,
+ "fields": [
+  {
+   "fieldname": "tipo",
+   "fieldtype": "Select",
+   "label": "Tipo",
+   "options": "Compromiso inicial\nReprogramación\nCambio de responsable\nPrioridad urgente\nPrioridad normal",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "fecha_anterior",
+   "fieldtype": "Date",
+   "label": "Fecha anterior",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "fecha_nueva",
+   "fieldtype": "Date",
+   "label": "Fecha nueva",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "motivo",
+   "fieldtype": "Small Text",
+   "label": "Motivo",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "responsable_anterior",
+   "fieldtype": "Link",
+   "label": "Responsable anterior",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "responsable_nuevo",
+   "fieldtype": "Link",
+   "label": "Responsable nuevo",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "estaba_atrasado",
+   "fieldtype": "Check",
+   "label": "Estaba atrasado",
+   "read_only": 1
+  },
+  {
+   "fieldname": "etapa",
+   "fieldtype": "Data",
+   "label": "Etapa del pedido",
+   "read_only": 1
+  },
+  {
+   "fieldname": "usuario",
+   "fieldtype": "Link",
+   "label": "Usuario",
+   "options": "User",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "registrado_en",
+   "fieldtype": "Datetime",
+   "label": "Registrado en",
+   "read_only": 1
+  },
+  {
+   "fieldname": "client_request_id",
+   "fieldtype": "Data",
+   "label": "Solicitud",
+   "hidden": 1,
+   "read_only": 1
+  }
+ ],
+ "permissions": [],
+ "field_order": [
+  "tipo",
+  "fecha_anterior",
+  "fecha_nueva",
+  "motivo",
+  "responsable_anterior",
+  "responsable_nuevo",
+  "estaba_atrasado",
+  "etapa",
+  "usuario",
+  "registrado_en",
+  "client_request_id"
+ ]
+}

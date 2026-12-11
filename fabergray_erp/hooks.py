@@ -403,6 +403,9 @@ fixtures = [
 					# Facturación masiva: autorización expresa (además de System
 					# Manager). Ningún usuario la recibe automáticamente.
 					"Facturación Masiva",
+					# Centro de Control Operativo (2027): Gerencia/coordinación.
+					# Ningún usuario lo recibe automáticamente.
+					"Coordinador de Operaciones",
 				],
 			]
 		],

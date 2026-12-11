@@ -84,7 +84,8 @@
    "fieldname": "pick_list",
    "fieldtype": "Link",
    "label": "Lista de Alistamiento",
-   "options": "Pick List"
+   "options": "Pick List",
+   "search_index": 1
   },
   {
    "description": "Commit 25.5 -- unique=1 (a real MariaDB unique index, NULLs excluded from the constraint by native MariaDB semantics, confirmed live): at most one Reporte de Faltante may ever exist for the same Pick List Item row, at the database level, not just app-side. This is the operational identity api.bodega.report_shortage() dedupes on -- the single most specific, already-stable key this app has for one physical picking attempt (see report_shortage()'s own docstring for the full audit). A Fulfillment-Engine-detected report (never sets this field) is entirely unaffected -- multiple NULLs never collide under a MariaDB unique index.",
@@ -232,7 +233,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-09-25 22:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Fabrigray ERP",
  "name": "Reporte de Faltante",

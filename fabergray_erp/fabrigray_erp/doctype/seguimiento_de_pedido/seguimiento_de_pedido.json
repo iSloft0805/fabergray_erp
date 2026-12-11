@@ -1,0 +1,230 @@
+{
+ "actions": [],
+ "autoname": "field:commercial_name",
+ "creation": "2026-12-11 12:00:00.000000",
+ "description": "Fecha comprometida, responsable, prioridad e historial de un pedido comercial (raíz de la cadena de enmiendas). Solo lo escribe fabergray_erp.operaciones.seguimiento_service.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "commercial_name",
+  "sales_order",
+  "company",
+  "customer",
+  "customer_name",
+  "vendedora",
+  "col_a",
+  "prioridad",
+  "motivo_urgencia",
+  "urgencia_autorizada_por",
+  "urgencia_autorizada_en",
+  "responsable",
+  "sec_c",
+  "fecha_comprometida_original",
+  "fecha_comprometida_vigente",
+  "comprometido_por",
+  "comprometido_en",
+  "col_c",
+  "reprogramaciones",
+  "incumplido",
+  "fecha_primer_incumplimiento",
+  "sec_h",
+  "eventos"
+ ],
+ "fields": [
+  {
+   "fieldname": "commercial_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Pedido",
+   "read_only": 1,
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Link",
+   "label": "Sales Order vigente",
+   "options": "Sales Order",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Empresa",
+   "options": "Company",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Cliente",
+   "options": "Customer",
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Nombre del cliente",
+   "read_only": 1
+  },
+  {
+   "fieldname": "vendedora",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Vendedora",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_a",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Normal",
+   "fieldname": "prioridad",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Prioridad",
+   "options": "Normal\nUrgente",
+   "read_only": 1
+  },
+  {
+   "fieldname": "motivo_urgencia",
+   "fieldtype": "Small Text",
+   "label": "Motivo de urgencia",
+   "read_only": 1
+  },
+  {
+   "fieldname": "urgencia_autorizada_por",
+   "fieldtype": "Link",
+   "label": "Urgencia autorizada por",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "urgencia_autorizada_en",
+   "fieldtype": "Datetime",
+   "label": "Urgencia autorizada en",
+   "read_only": 1
+  },
+  {
+   "fieldname": "responsable",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Responsable de resolver",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_c",
+   "fieldtype": "Section Break",
+   "label": "Fecha comprometida de entrega"
+  },
+  {
+   "fieldname": "fecha_comprometida_original",
+   "fieldtype": "Date",
+   "label": "Fecha comprometida original",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fecha_comprometida_vigente",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Fecha comprometida vigente",
+   "read_only": 1
+  },
+  {
+   "fieldname": "comprometido_por",
+   "fieldtype": "Link",
+   "label": "Comprometido por",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "comprometido_en",
+   "fieldtype": "Datetime",
+   "label": "Comprometido en",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_c",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reprogramaciones",
+   "fieldtype": "Int",
+   "label": "Reprogramaciones",
+   "read_only": 1
+  },
+  {
+   "description": "Permanente: una reprogramación nunca lo borra.",
+   "fieldname": "incumplido",
+   "fieldtype": "Check",
+   "label": "Incumplió una fecha comprometida",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fecha_primer_incumplimiento",
+   "fieldtype": "Date",
+   "label": "Primera fecha incumplida",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_h",
+   "fieldtype": "Section Break",
+   "label": "Historial"
+  },
+  {
+   "fieldname": "eventos",
+   "fieldtype": "Table",
+   "label": "Historial",
+   "options": "Seguimiento de Pedido Evento",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-11 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Fabrigray ERP",
+ "name": "Seguimiento de Pedido",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "export": 0,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Coordinador de Operaciones",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 0,
+   "role": "Vendedora",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "search_fields": "customer_name,fecha_comprometida_vigente",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "commercial_name",
+ "track_changes": 1
+}
