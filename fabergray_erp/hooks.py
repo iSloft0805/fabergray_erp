@@ -400,6 +400,9 @@ fixtures = [
 					"Producción",
 					"Jefe de Producción",
 					"Comprador",
+					# Facturación masiva: autorización expresa (además de System
+					# Manager). Ningún usuario la recibe automáticamente.
+					"Facturación Masiva",
 				],
 			]
 		],

@@ -858,6 +858,8 @@ def get_invoicing_queue(status=None, txt=None, start=0, page_length=20):
 			"fg_invoiced_by",
 			"fg_invoice_issuer",
 			"fg_invoice_number",
+			"fg_invoicing_validation",
+			"fg_invoicing_bulk_batch",
 			"modified",
 			"creation",
 		],
@@ -932,6 +934,9 @@ def get_invoicing_queue(status=None, txt=None, start=0, page_length=20):
 				"fg_invoice_issuer": pl.fg_invoice_issuer or None,
 				"fg_invoice_number": cint(pl.fg_invoice_number) or None,
 				"fg_invoice_number_display": format_invoice_number(pl.fg_invoice_issuer, pl.fg_invoice_number),
+				# Facturación masiva: validada automáticamente, sin revisión física.
+				"fg_invoicing_validation": pl.fg_invoicing_validation or None,
+				"fg_invoicing_bulk_batch": pl.fg_invoicing_bulk_batch or None,
 			}
 		)
 
@@ -1003,6 +1008,8 @@ def get_invoicing_detail(pick_list):
 		# navegador. Un pedido nuevo llega sin forma de pago (sin preselección).
 		**_invoice_payment_terms_payload(pl),
 		"authorized_with_shortage": authorized_with_shortage,
+		"fg_invoicing_validation": pl.get("fg_invoicing_validation") or None,
+		"fg_invoicing_bulk_batch": pl.get("fg_invoicing_bulk_batch") or None,
 		"shortage_authorized_by": pl.get(shortage_invoice.FIELD_AUTHORIZED_BY) if authorized_with_shortage else None,
 		"shortage_authorized_on": pl.get(shortage_invoice.FIELD_AUTHORIZED_ON) if authorized_with_shortage else None,
 		# Hotfix 25.26.1 -- read-only; "" when the order has none.
@@ -1188,8 +1195,19 @@ def _retrying_on_deadlock(fn):
 
 
 @frappe.whitelist()
-@_retrying_on_deadlock
 def mark_as_invoiced(pick_list_name, issuer=None, payment_method=None, due_date=None):
+	"""FACTURAR individual (Revisar pedido): exige el checklist completo. Ver
+	_mark_as_invoiced()."""
+	return _mark_as_invoiced(pick_list_name, issuer, payment_method, due_date)
+
+
+#: Valor de Pick List.fg_invoicing_validation para la validación automática
+#: de la facturación masiva. Vacío = revisión manual con el checklist.
+INVOICING_VALIDATION_AUTOMATIC = "Automática — Facturación masiva"
+
+
+@_retrying_on_deadlock
+def _mark_as_invoiced(pick_list_name, issuer=None, payment_method=None, due_date=None, automatic=None):
 	"""The one write in the new flow: marks a Pick List as operationally
 	"Facturado" -- fg_invoicing_status/fg_invoiced_on/fg_invoiced_by only,
 	via a plain `.save()` (real permission, no ignore_permissions). Never
@@ -1272,12 +1290,22 @@ def mark_as_invoiced(pick_list_name, issuer=None, payment_method=None, due_date=
 	# leaves an unsubmitted draft that is no longer facturable.
 	_assert_invoiceable(pl, _("Este Pick List no está sometido; no puede marcarse como facturado todavía."))
 
-	total_items, checked_items, _progress = _checklist_counts(pl)
-	if total_items == 0 or checked_items != total_items:
-		frappe.throw(
-			_("Debes revisar todos los productos antes de marcar el pedido como facturado."),
-			ChecklistIncompleteError,
-		)
+	if automatic is None:
+		total_items, checked_items, _progress = _checklist_counts(pl)
+		if total_items == 0 or checked_items != total_items:
+			frappe.throw(
+				_("Debes revisar todos los productos antes de marcar el pedido como facturado."),
+				ChecklistIncompleteError,
+			)
+	else:
+		# Facturación masiva: el checklist físico NO se marca (no hubo
+		# revisión línea por línea). La autorización es el token privado del
+		# servicio y su validación automática corre aquí, sobre el Pick List
+		# bloqueado y releído; queda registrada en fg_invoicing_validation.
+		from fabergray_erp import facturacion_masiva_service
+
+		facturacion_masiva_service.assert_bulk_context(automatic)
+		automatic["validate"](pl)
 
 	sales_order = _sales_order_of(pl)
 
@@ -1313,6 +1341,9 @@ def mark_as_invoiced(pick_list_name, issuer=None, payment_method=None, due_date=
 		pl.fg_invoice_issuer = issuer
 		pl.fg_invoice_payment_method = payment_method
 		pl.fg_invoice_due_date = due_date
+		if automatic is not None:
+			pl.fg_invoicing_validation = INVOICING_VALIDATION_AUTOMATIC
+			pl.fg_invoicing_bulk_batch = automatic["batch"]
 		if not cint(pl.fg_invoice_number):
 			number = _next_invoice_number(issuer)
 			pl.fg_invoice_number = number
@@ -1516,7 +1547,13 @@ def _resolve_invoice_number(pl):
 
 #: HOTFIX cantidades divididas -- versión del cálculo comercial y snapshot
 #: inmutable de lo facturado. Solo los escribe mark_as_invoiced(), una vez.
-INVOICE_SNAPSHOT_FIELDS = ("fg_invoice_calc_version", "fg_invoice_snapshot")
+INVOICE_SNAPSHOT_FIELDS = (
+	"fg_invoice_calc_version",
+	"fg_invoice_snapshot",
+	# Facturación masiva: cómo se validó la factura y en qué lote (una vez).
+	"fg_invoicing_validation",
+	"fg_invoicing_bulk_batch",
+)
 _INVOICE_SNAPSHOT_FLAG = "fg_invoice_snapshot_write"
 
 

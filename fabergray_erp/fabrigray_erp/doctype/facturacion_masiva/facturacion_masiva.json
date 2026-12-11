@@ -1,0 +1,344 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-11 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-11 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Fabrigray ERP",
+ "owner": "Administrator",
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Facturación Masiva",
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "name": "Facturacion Masiva",
+ "autoname": "FM-.YYYY.-.#####",
+ "naming_rule": "Expression",
+ "title_field": "requested_by",
+ "description": "Lote de facturación masiva (Facturación). Solo lo escribe fabergray_erp.facturacion_masiva_service.",
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Empresa",
+   "read_only": 1,
+   "options": "Company",
+   "in_list_view": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Estado",
+   "read_only": 1,
+   "options": "En cola\nEn proceso\nInterrumpido\nCompletado\nCompletado con errores\nCerrado",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "requested_by",
+   "fieldtype": "Link",
+   "label": "Ejecutado por",
+   "read_only": 1,
+   "options": "User",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "values_confirmed",
+   "fieldtype": "Check",
+   "label": "Valores y empresa emisora confirmados",
+   "read_only": 1
+  },
+  {
+   "fieldname": "confirmation_text",
+   "fieldtype": "Small Text",
+   "label": "Texto de la confirmación",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_defaults",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "default_issuer",
+   "fieldtype": "Data",
+   "label": "Empresa emisora (general)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "default_payment_method",
+   "fieldtype": "Data",
+   "label": "Forma de pago (general)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "default_due_mode",
+   "fieldtype": "Data",
+   "label": "Vencimiento (general)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "default_due_days",
+   "fieldtype": "Int",
+   "label": "Plazo (días)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "default_due_date",
+   "fieldtype": "Date",
+   "label": "Fecha de vencimiento personalizada",
+   "read_only": 1
+  },
+  {
+   "fieldname": "replace_issuer",
+   "fieldtype": "Check",
+   "label": "Reemplazar empresas ya asignadas",
+   "read_only": 1
+  },
+  {
+   "fieldname": "replace_terms",
+   "fieldtype": "Check",
+   "label": "Reemplazar condiciones ya registradas",
+   "read_only": 1
+  },
+  {
+   "fieldname": "filters_json",
+   "fieldtype": "Small Text",
+   "label": "Filtros",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_totals",
+   "fieldtype": "Section Break",
+   "label": "Resultado"
+  },
+  {
+   "fieldname": "total_selected",
+   "fieldtype": "Int",
+   "label": "Pedidos en el lote",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "processed_count",
+   "fieldtype": "Int",
+   "label": "Procesados",
+   "read_only": 1
+  },
+  {
+   "fieldname": "invoiced_count",
+   "fieldtype": "Int",
+   "label": "Facturas generadas",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "column_break_totals",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "skipped_count",
+   "fieldtype": "Int",
+   "label": "Omitidos",
+   "read_only": 1
+  },
+  {
+   "fieldname": "failed_count",
+   "fieldtype": "Int",
+   "label": "Fallidos",
+   "read_only": 1
+  },
+  {
+   "fieldname": "expected_total",
+   "fieldtype": "Currency",
+   "label": "Total a facturar (vista previa)",
+   "read_only": 1,
+   "options": "COP"
+  },
+  {
+   "fieldname": "invoiced_total",
+   "fieldtype": "Currency",
+   "label": "Total facturado",
+   "read_only": 1,
+   "options": "COP"
+  },
+  {
+   "fieldname": "section_break_pdf",
+   "fieldtype": "Section Break",
+   "label": "PDF"
+  },
+  {
+   "fieldname": "pdf_status",
+   "fieldtype": "Select",
+   "label": "Estado del PDF",
+   "read_only": 1,
+   "options": "\nPendiente\nGenerando\nGenerado\nGenerado con errores\nError"
+  },
+  {
+   "fieldname": "pdf_file",
+   "fieldtype": "Data",
+   "label": "PDF consolidado",
+   "read_only": 1
+  },
+  {
+   "fieldname": "zip_file",
+   "fieldtype": "Data",
+   "label": "ZIP de facturas",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_pdf",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "pdf_generated_on",
+   "fieldtype": "Datetime",
+   "label": "PDF generado",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pdf_error",
+   "fieldtype": "Small Text",
+   "label": "Error del PDF",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pdf_token",
+   "fieldtype": "Data",
+   "label": "Token del PDF",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "section_break_execution",
+   "fieldtype": "Section Break",
+   "label": "Ejecución"
+  },
+  {
+   "fieldname": "queued_on",
+   "fieldtype": "Datetime",
+   "label": "En cola desde",
+   "read_only": 1
+  },
+  {
+   "fieldname": "started_on",
+   "fieldtype": "Datetime",
+   "label": "Inicio",
+   "read_only": 1
+  },
+  {
+   "fieldname": "finished_on",
+   "fieldtype": "Datetime",
+   "label": "Fin",
+   "read_only": 1
+  },
+  {
+   "fieldname": "heartbeat_on",
+   "fieldtype": "Datetime",
+   "label": "Último avance",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_execution",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "client_request_id",
+   "fieldtype": "Data",
+   "label": "Clave de idempotencia",
+   "read_only": 1,
+   "unique": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "worker_token",
+   "fieldtype": "Data",
+   "label": "Token del proceso",
+   "read_only": 1,
+   "hidden": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "job_id",
+   "fieldtype": "Data",
+   "label": "Job",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "last_error",
+   "fieldtype": "Small Text",
+   "label": "Último error",
+   "read_only": 1
+  }
+ ],
+ "field_order": [
+  "company",
+  "status",
+  "requested_by",
+  "values_confirmed",
+  "confirmation_text",
+  "column_break_defaults",
+  "default_issuer",
+  "default_payment_method",
+  "default_due_mode",
+  "default_due_days",
+  "default_due_date",
+  "replace_issuer",
+  "replace_terms",
+  "filters_json",
+  "section_break_totals",
+  "total_selected",
+  "processed_count",
+  "invoiced_count",
+  "column_break_totals",
+  "skipped_count",
+  "failed_count",
+  "expected_total",
+  "invoiced_total",
+  "section_break_pdf",
+  "pdf_status",
+  "pdf_file",
+  "zip_file",
+  "column_break_pdf",
+  "pdf_generated_on",
+  "pdf_error",
+  "pdf_token",
+  "section_break_execution",
+  "queued_on",
+  "started_on",
+  "finished_on",
+  "heartbeat_on",
+  "column_break_execution",
+  "client_request_id",
+  "worker_token",
+  "job_id",
+  "last_error"
+ ]
+}

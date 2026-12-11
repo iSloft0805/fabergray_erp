@@ -1,0 +1,250 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-11 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-11 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Fabrigray ERP",
+ "owner": "Administrator",
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "ASC",
+ "states": [],
+ "track_changes": 1,
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Facturación Masiva",
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "name": "Facturacion Masiva Pedido",
+ "autoname": "FMP-.YYYY.-.#######",
+ "naming_rule": "Expression",
+ "title_field": "pick_list",
+ "description": "Resultado por pedido de una facturación masiva. Solo lo escribe fabergray_erp.facturacion_masiva_service.",
+ "fields": [
+  {
+   "fieldname": "facturacion_masiva",
+   "fieldtype": "Link",
+   "label": "Facturación masiva",
+   "read_only": 1,
+   "options": "Facturacion Masiva",
+   "reqd": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "pick_list",
+   "fieldtype": "Link",
+   "label": "Pick List",
+   "read_only": 1,
+   "options": "Pick List",
+   "reqd": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Link",
+   "label": "Pedido",
+   "read_only": 1,
+   "options": "Sales Order"
+  },
+  {
+   "fieldname": "commercial_name",
+   "fieldtype": "Data",
+   "label": "Pedido (comercial)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Cliente",
+   "read_only": 1,
+   "options": "Customer"
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Nombre del cliente",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_terms",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "issuer",
+   "fieldtype": "Data",
+   "label": "Empresa emisora",
+   "read_only": 1
+  },
+  {
+   "fieldname": "previous_issuer",
+   "fieldtype": "Data",
+   "label": "Empresa asignada antes",
+   "read_only": 1
+  },
+  {
+   "fieldname": "issuer_changed",
+   "fieldtype": "Check",
+   "label": "Empresa reemplazada",
+   "read_only": 1
+  },
+  {
+   "fieldname": "payment_method",
+   "fieldtype": "Data",
+   "label": "Forma de pago",
+   "read_only": 1
+  },
+  {
+   "fieldname": "due_date",
+   "fieldtype": "Date",
+   "label": "Vencimiento",
+   "read_only": 1
+  },
+  {
+   "fieldname": "previous_terms",
+   "fieldtype": "Data",
+   "label": "Condiciones registradas antes",
+   "read_only": 1
+  },
+  {
+   "fieldname": "terms_replaced",
+   "fieldtype": "Check",
+   "label": "Condiciones reemplazadas",
+   "read_only": 1
+  },
+  {
+   "fieldname": "expected_total",
+   "fieldtype": "Currency",
+   "label": "Valor (vista previa)",
+   "read_only": 1,
+   "options": "COP"
+  },
+  {
+   "fieldname": "section_break_result",
+   "fieldtype": "Section Break",
+   "label": "Resultado"
+  },
+  {
+   "fieldname": "result",
+   "fieldtype": "Select",
+   "label": "Resultado",
+   "read_only": 1,
+   "options": "Pendiente\nFacturado\nOmitido\nError",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "message",
+   "fieldtype": "Small Text",
+   "label": "Detalle",
+   "read_only": 1
+  },
+  {
+   "fieldname": "invoice_number",
+   "fieldtype": "Int",
+   "label": "Número de factura",
+   "read_only": 1
+  },
+  {
+   "fieldname": "invoice_number_display",
+   "fieldtype": "Data",
+   "label": "Factura",
+   "read_only": 1
+  },
+  {
+   "fieldname": "invoiced_total",
+   "fieldtype": "Currency",
+   "label": "Valor facturado",
+   "read_only": 1,
+   "options": "COP"
+  },
+  {
+   "fieldname": "processed_on",
+   "fieldtype": "Datetime",
+   "label": "Procesado",
+   "read_only": 1
+  },
+  {
+   "fieldname": "attempts",
+   "fieldtype": "Int",
+   "label": "Intentos",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_pdf",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "pdf_status",
+   "fieldtype": "Select",
+   "label": "PDF",
+   "read_only": 1,
+   "options": "\nPendiente\nGenerado\nError"
+  },
+  {
+   "fieldname": "pdf_error",
+   "fieldtype": "Small Text",
+   "label": "Error del PDF",
+   "read_only": 1
+  },
+  {
+   "fieldname": "active_order_lock",
+   "fieldtype": "Data",
+   "label": "Bloqueo activo del pedido",
+   "read_only": 1,
+   "unique": 1,
+   "no_copy": 1,
+   "hidden": 1
+  }
+ ],
+ "field_order": [
+  "facturacion_masiva",
+  "pick_list",
+  "sales_order",
+  "commercial_name",
+  "customer",
+  "customer_name",
+  "column_break_terms",
+  "issuer",
+  "previous_issuer",
+  "issuer_changed",
+  "payment_method",
+  "due_date",
+  "previous_terms",
+  "terms_replaced",
+  "expected_total",
+  "section_break_result",
+  "result",
+  "message",
+  "invoice_number",
+  "invoice_number_display",
+  "invoiced_total",
+  "processed_on",
+  "attempts",
+  "column_break_pdf",
+  "pdf_status",
+  "pdf_error",
+  "active_order_lock"
+ ]
+}

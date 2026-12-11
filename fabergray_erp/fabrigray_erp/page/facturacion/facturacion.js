@@ -257,8 +257,11 @@ fabergray_erp.Facturacion = class Facturacion {
 		this.$body.html(`
 			${this.render_kpis()}
 			<div class="fg-fact-queue-section">
-				<div class="fg-section-head">
+				<div class="fg-section-head fg-fact-queue-head">
 					<div class="fg-section-title">${__("Cola de facturación")}</div>
+					<button type="button" class="fg-btn fg-fact-bulk-btn" hidden>
+						${icon("layers", "fg-icon-sm")} ${__("FACTURACIÓN MASIVA")}
+					</button>
 				</div>
 				<div class="fg-fact-toolbar">
 					<div class="fg-fact-search-wrap">
@@ -276,6 +279,36 @@ fabergray_erp.Facturacion = class Facturacion {
 		`);
 		this.bind_body_events();
 		this.bind_billing_queue_events();
+		this.setup_bulk_invoicing();
+	}
+
+	// FACTURACIÓN MASIVA (System Manager / rol "Facturación Masiva"): the
+	// button only shows when the server says this user may use it; the
+	// component (public/js/facturacion_masiva.js) is loaded on demand.
+	setup_bulk_invoicing() {
+		const $btn = this.$body.find(".fg-fact-bulk-btn");
+		const show = (config) => {
+			this.bulk_config = config;
+			$btn.prop("hidden", !(config && config.allowed));
+		};
+		if (this.bulk_config) {
+			show(this.bulk_config);
+		} else {
+			frappe
+				.xcall("fabergray_erp.api.facturacion_masiva.get_config")
+				.then(show)
+				.catch(() => show(null));
+		}
+		$btn.off("click").on("click", () => this.open_bulk_invoicing());
+	}
+
+	open_bulk_invoicing() {
+		frappe.require(
+			["/assets/fabergray_erp/js/facturacion_masiva.js", "/assets/fabergray_erp/css/facturacion_masiva.css"],
+			() => {
+				this.bulk = new fabergray_erp.FacturacionMasiva(this);
+			}
+		);
 	}
 
 	// =====================================================================
@@ -459,10 +492,19 @@ fabergray_erp.Facturacion = class Facturacion {
 		const shortage_html = r.authorized_with_shortage
 			? ` <span class="fg-badge fg-badge--fact-shortage">${__("AUTORIZADO CON FALTANTES")}</span>`
 			: "";
+		// Facturación masiva: validada automáticamente, nunca como revisión física.
+		const automatic_html =
+			is_facturado && r.fg_invoicing_validation
+				? ` <span class="fg-badge fg-badge--fact-automatic" title="${frappe.utils.escape_html(
+						__("Facturado en {0}: validación automática, sin revisión física línea por línea.", [r.fg_invoicing_bulk_batch || ""])
+				  )}">${__("VALIDACIÓN AUTOMÁTICA")}</span>`
+				: "";
 		const status_html =
 			(is_facturado
 				? `<span class="fg-badge fg-badge--fact-facturado">${icon("check", "fg-icon-sm")} ${__("FACTURADO")}</span>`
-				: `<span class="fg-badge fg-badge--fact-pendiente">${__("Pendiente")}</span>`) + shortage_html;
+				: `<span class="fg-badge fg-badge--fact-pendiente">${__("Pendiente")}</span>`) +
+			shortage_html +
+			automatic_html;
 
 		const total_items = r.total_items ?? r.item_count ?? 0;
 		const checked_items = r.checked_items ?? 0;
@@ -780,10 +822,21 @@ fabergray_erp.Facturacion = class Facturacion {
 				</div>`
 			: "";
 
+		// Facturación masiva: the checklist was not marked -- say so plainly.
+		const automatic_html =
+			is_facturado && d.fg_invoicing_validation
+				? `<div class="fg-fact-review-automatic">
+					<span class="fg-badge fg-badge--fact-automatic">${__("VALIDACIÓN AUTOMÁTICA")}</span>
+					<span>${__("Facturado mediante la facturación masiva {0}. Los productos no se revisaron físicamente línea por línea.", [
+						frappe.utils.escape_html(d.fg_invoicing_bulk_batch || ""),
+					])}</span>
+				</div>`
+				: "";
+
 		// HOTFIX cantidades divididas: one review line per COMMERCIAL line.
 		this._review_lines = review_lines(d);
 		const items_html = this._review_lines.length
-			? `${shortage_html}<div class="fg-fact-review-table">
+			? `${automatic_html}${shortage_html}<div class="fg-fact-review-table">
 					<div class="fg-fact-review-table-head">
 						<span class="fg-fact-review-col-idx">#</span>
 						<span class="fg-fact-review-col-product">${__("Producto")}</span>
