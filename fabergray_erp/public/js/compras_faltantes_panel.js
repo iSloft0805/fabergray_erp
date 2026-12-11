@@ -1105,7 +1105,10 @@ fabergray_erp.ComprasFaltantes = class ComprasFaltantes {
 							<div><span>${__("Con orden de trabajo")}</span><strong>${cint(res.con_orden)}</strong></div>
 							<div><span>${__("No enviados")}</span><strong>${cint(res.errores)}</strong></div>
 						</div>
-						<div class="cf2-table-wrap"><table class="cf2-table cf2-result-table"><thead><tr><th>${__("Producto")}</th><th>${__("Estado")}</th><th>${__("Resultado")}</th></tr></thead><tbody>${rows}</tbody></table></div>`,
+						<div class="cf2-table-wrap"><table class="cf2-table cf2-result-table"><thead><tr><th>${__("Producto")}</th><th>${__("Estado")}</th><th>${__("Resultado")}</th></tr></thead><tbody>${rows}</tbody></table></div>
+						<div class="cf2-gen-note">${__(
+							"Quedan gestionados por Producción. Con «Completar pedidos sin importar inventario» activo, Bodega puede completar el pedido con lo realmente alistado (se factura eso). El producto queda pendiente de fabricación y no se despacha hasta que exista físicamente."
+						)}</div>`,
 				},
 			],
 		});

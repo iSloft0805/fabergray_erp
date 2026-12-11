@@ -235,6 +235,10 @@ doc_events = {
 	# Centro de Faltantes y Compras -- each report gets its 1:1 Gestion
 	# Faltante (purchase planning) and mirrors its state there. Never
 	# changes the report itself. See compras_faltantes_service.
+	# Producción -- the documents of a Sobre Técnico are evidence: never deleted.
+	"File": {
+		"on_trash": "fabergray_erp.produccion_fabricacion_service.guard_envelope_file_delete",
+	},
 	"Reporte de Faltante": {
 		"on_update": "fabergray_erp.compras_faltantes_service.on_report_update",
 		"after_delete": "fabergray_erp.compras_faltantes_service.on_report_delete",

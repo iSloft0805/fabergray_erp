@@ -180,7 +180,9 @@ class TestComprasFaltantesVolumen(ComprasTestBase):
 			self.assertAlmostEqual(flt(hoja.presupuesto_total), expected_budget, places=2)
 			html = self._timed(f"render HTML hoja {products}", lambda: svc.render_sheet_html(hoja))
 			self.assertEqual(html.count('class="chk"'), products)
-			self.assertEqual(html.count("<thead>"), 1)
+			# one table per supplier: its header (with the supplier's name)
+			# repeats when that supplier's list continues on the next page
+			self.assertEqual(html.count("<thead>"), hoja.total_proveedores)
 			self.assertIn("display: table-header-group", html)
 			self.assertIn(svc.fmt_money(hoja.presupuesto_total), html)
 			if export:

@@ -373,6 +373,6 @@ class TestComprasFaltantesAreas(ComprasTestBase):
 			js = f.read()
 		self.assertIn('__("SOLICITUDES DE BODEGA")', js)
 		self.assertIn('this.call("get_warehouse_requests")', js)
-		self.assertIn("${render_requests_html(this.requests, this.requests_error)}", js)
+		self.assertIn("render_requests_html(this.requests, this.requests_error)", js)
 		self.assertIn('<details class="fg-prod-req', js)  # one row per product, orders on demand
 

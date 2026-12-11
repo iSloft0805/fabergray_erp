@@ -1,0 +1,83 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-11 09:00:00.000000",
+ "description": "Documento técnico privado de un Sobre Técnico.",
+ "doctype": "DocType",
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "field_order": [
+  "tipo",
+  "nombre",
+  "file",
+  "tamano",
+  "subido_por",
+  "subido_por_nombre",
+  "subido_en"
+ ],
+ "fields": [
+  {
+   "fieldname": "tipo",
+   "fieldtype": "Select",
+   "label": "Tipo",
+   "in_list_view": 1,
+   "options": "Aprobado de materia prima\nAprobado de producto terminado\nFicha técnica\nHoja de seguridad\nCertificado de análisis\nOtro",
+   "read_only": 1
+  },
+  {
+   "fieldname": "nombre",
+   "fieldtype": "Data",
+   "label": "Archivo",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "file",
+   "fieldtype": "Link",
+   "options": "File",
+   "label": "File",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tamano",
+   "fieldtype": "Int",
+   "label": "Tamaño (bytes)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "subido_por",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Subido por",
+   "read_only": 1
+  },
+  {
+   "fieldname": "subido_por_nombre",
+   "fieldtype": "Data",
+   "label": "Subido por (nombre)",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "subido_en",
+   "fieldtype": "Datetime",
+   "label": "Subido en",
+   "in_list_view": 1,
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-11 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Fabrigray ERP",
+ "name": "Sobre Tecnico Documento",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}

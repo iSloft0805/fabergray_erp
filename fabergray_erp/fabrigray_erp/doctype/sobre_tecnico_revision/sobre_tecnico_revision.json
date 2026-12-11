@@ -1,0 +1,96 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-11 11:00:00.000000",
+ "description": "Revisión (inmutable) de un aprobado del Sobre Técnico: conserva la aprobación original y cada cambio posterior.",
+ "doctype": "DocType",
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "field_order": [
+  "tipo",
+  "estado_anterior",
+  "estado_nuevo",
+  "es_rectificacion",
+  "por",
+  "por_nombre",
+  "en",
+  "observaciones",
+  "motivo"
+ ],
+ "fields": [
+  {
+   "fieldname": "tipo",
+   "fieldtype": "Data",
+   "label": "Aprobado",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "estado_anterior",
+   "fieldtype": "Data",
+   "label": "Estado anterior",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "estado_nuevo",
+   "fieldtype": "Data",
+   "label": "Estado nuevo",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "es_rectificacion",
+   "fieldtype": "Check",
+   "label": "Rectificación de un aprobado",
+   "read_only": 1
+  },
+  {
+   "fieldname": "por",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Por",
+   "read_only": 1
+  },
+  {
+   "fieldname": "por_nombre",
+   "fieldtype": "Data",
+   "label": "Por (nombre)",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "en",
+   "fieldtype": "Datetime",
+   "label": "Fecha y hora",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "observaciones",
+   "fieldtype": "Small Text",
+   "label": "Observaciones",
+   "read_only": 1
+  },
+  {
+   "fieldname": "motivo",
+   "fieldtype": "Small Text",
+   "label": "Motivo de la rectificación",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-11 11:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Fabrigray ERP",
+ "name": "Sobre Tecnico Revision",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "ASC",
+ "states": [],
+ "track_changes": 0
+}

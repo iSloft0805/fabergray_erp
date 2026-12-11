@@ -1285,6 +1285,18 @@ def _complete_pick_list(name, prepare=None, system_action=False, honor_force_pol
 	row_names = [row.name for row in pl.get("locations")]
 	reported_rows = _get_shortage_report_rows(row_names)
 
+	# Centro de Faltantes (approved): a line whose shortage the Jefe de
+	# Bodega SENT TO PRODUCCIÓN is managed administratively. Only on Bodega's
+	# own COMPLETAR PEDIDO and only with "Completar pedidos sin importar
+	# inventario" ON, its 0 picked units no longer block: the order closes
+	# with what was really picked (nothing invented, no extra stock movement)
+	# and the product stays pending in Producción, traceable on its open
+	# Reporte de Faltante. Every other guard below still applies.
+	production_rows = set()
+	sent_to_production = _production_managed_rows(row_names) if honor_force_policy else set()
+	if sent_to_production and bodega_settings.force_complete_enabled():
+		production_rows = sent_to_production
+
 	undisclosed_rows = []
 	zero_qty_rows = []
 	for row in pl.get("locations"):
@@ -1293,7 +1305,7 @@ def _complete_pick_list(name, prepare=None, system_action=False, honor_force_pol
 			continue
 		if row.name not in reported_rows:
 			undisclosed_rows.append(row.idx)
-		elif flt(row.picked_qty) == 0:
+		elif flt(row.picked_qty) == 0 and row.name not in production_rows:
 			zero_qty_rows.append(row)
 
 	if undisclosed_rows:
@@ -1319,7 +1331,16 @@ def _complete_pick_list(name, prepare=None, system_action=False, honor_force_pol
 				"con faltantes»; 3) si la política «Completar pedidos sin importar inventario» está activa, "
 				"alista las unidades que físicamente tienes y completa el pedido. No elimines productos ni "
 				"cambies las cantidades del pedido."
-			).format(products),
+			).format(products)
+			+ (
+				" "
+				+ _(
+					"Este producto ya fue enviado a Producción: con «Completar pedidos sin importar inventario» "
+					"activo, el pedido se completa con lo realmente alistado y el producto queda pendiente de fabricación."
+				)
+				if any(row.name in sent_to_production for row in zero_qty_rows)
+				else ""
+			),
 			title=_("Faltante pendiente"),
 		)
 
@@ -1337,6 +1358,11 @@ def _complete_pick_list(name, prepare=None, system_action=False, honor_force_pol
 	if not forced:
 		# Fail before writing anything when the picked units are not in stock.
 		validate_stock_for_issue(pending_issue_rows(pl))
+
+	# rows sent to Producción left at 0: keep their real 0 through submit
+	_mark_production_pending(
+		pl, [row.name for row in pl.get("locations") if row.name in production_rows and flt(row.picked_qty) == 0]
+	)
 
 	frappe.db.savepoint(FINISH_PICKING_SAVEPOINT)
 	if system_action:
@@ -1359,9 +1385,62 @@ def _complete_pick_list(name, prepare=None, system_action=False, honor_force_pol
 		frappe.db.rollback(save_point=FINISH_PICKING_SAVEPOINT)
 		raise
 
+	pending_production = [
+		row for row in pl.get("locations") if row.name in production_rows and flt(row.stock_qty) > flt(row.picked_qty)
+	]
+	if pending_production:
+		pl.add_comment(
+			"Comment",
+			_("Completado administrativamente con producto pendiente de fabricación (enviado a Producción): {0}. No se registraron unidades alistadas ni salidas de inventario por esas cantidades; no despachar hasta que existan físicamente.").format(
+				", ".join(
+					f"{row.item_name or row.item_code} ({flt(row.stock_qty) - flt(row.picked_qty):g})" for row in pending_production
+				)
+			),
+		)
+
 	result = _finish_picking_result(pl, stock_entry.name if stock_entry else None, already_completed=False)
 	result["completed_without_stock"] = bool(stock_entry and stock_entry.flags.get("fg_forced_shortages"))
+	result["pending_production"] = [
+		{"item_code": row.item_code, "item_name": row.item_name, "qty": flt(row.stock_qty) - flt(row.picked_qty)}
+		for row in pending_production
+	]
 	return result
+
+
+_PRODUCTION_PENDING_TOKEN = object()
+
+
+def _mark_production_pending(pl, row_names):
+	pl.flags.fg_production_pending = (_PRODUCTION_PENDING_TOKEN, frozenset(row_names))
+
+
+def production_pending_rows(pl):
+	"""Rows COMPLETAR PEDIDO marked as "pending fabrication" (private token:
+	no request, Desk or client can set it)."""
+	mark = pl.flags.get("fg_production_pending")
+	if not mark or mark[0] is not _PRODUCTION_PENDING_TOKEN:
+		return frozenset()
+	return mark[1]
+
+
+def _production_managed_rows(row_names):
+	"""Pick List Item rows whose OPEN Reporte de Faltante was sent to
+	Producción (Gestion Faltante "Enviado a producción")."""
+	if not row_names:
+		return set()
+	from fabergray_erp.compras_faltantes_service import ESTADO_PRODUCCION
+
+	return set(
+		frappe.db.sql(
+			"""
+			SELECT r.pick_list_item FROM `tabReporte de Faltante` r
+			INNER JOIN `tabGestion Faltante` g ON g.reporte = r.name
+			WHERE r.pick_list_item IN %(rows)s AND r.status IN ('Abierto', 'En Proceso') AND g.estado_compra = %(prod)s
+			""",
+			{"rows": tuple(row_names), "prod": ESTADO_PRODUCCION},
+			pluck=True,
+		)
+	)
 
 
 def _throw_incomplete_stock_issue(pl, pending):

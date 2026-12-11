@@ -1,0 +1,73 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-10 18:00:00.000000",
+ "description": "Solicitud de Bodega atendida por un Registro de Fabricación (trazabilidad pedido / cliente).",
+ "doctype": "DocType",
+ "editable_grid": 0,
+ "engine": "InnoDB",
+ "field_order": [
+  "gestion_faltante",
+  "reporte",
+  "sales_order",
+  "commercial_name",
+  "customer_name",
+  "cantidad"
+ ],
+ "fields": [
+  {
+   "fieldname": "gestion_faltante",
+   "fieldtype": "Data",
+   "label": "Gestión de faltante",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "reporte",
+   "fieldtype": "Data",
+   "label": "Reporte de Faltante",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Data",
+   "label": "Pedido",
+   "read_only": 1
+  },
+  {
+   "fieldname": "commercial_name",
+   "fieldtype": "Data",
+   "label": "Pedido (nombre comercial)",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Cliente",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "cantidad",
+   "fieldtype": "Float",
+   "label": "Cantidad",
+   "in_list_view": 1,
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-10 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Fabrigray ERP",
+ "name": "Registro de Fabricacion Linea",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}

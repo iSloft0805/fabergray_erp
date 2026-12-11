@@ -40,7 +40,9 @@
   "enviado_produccion_por",
   "column_break_p",
   "enviado_produccion_en",
-  "resultado_produccion"
+  "resultado_produccion",
+  "qty_fabricada",
+  "fabricacion_completa_en"
  ],
  "fields": [
   {
@@ -254,11 +256,25 @@
    "label": "Resultado en Producción",
    "read_only": 1,
    "no_copy": 1
+  },
+  {
+   "fieldname": "qty_fabricada",
+   "fieldtype": "Float",
+   "label": "Cantidad fabricada",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "fabricacion_completa_en",
+   "fieldtype": "Datetime",
+   "label": "Fabricación completa en",
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-10 12:00:00.000000",
+ "modified": "2026-12-10 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Fabrigray ERP",
  "name": "Gestion Faltante",

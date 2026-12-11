@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><title>Sobre técnico {{ s.lote | e }}</title>
+<style>
+@page { size: Letter portrait; margin: 10mm; }
+* { box-sizing: border-box; }
+body { font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 9pt; margin: 0; }
+table { width: 100%; border-collapse: collapse; }
+.hd td { border-bottom: 1.5px solid #000; padding: 0 0 4px; vertical-align: bottom; }
+.hd .brand { font-size: 13pt; font-weight: 800; }
+.hd .title { font-size: 11pt; font-weight: 800; text-align: center; }
+.hd .meta { text-align: right; font-size: 8pt; }
+h2 { font-size: 9.5pt; margin: 10px 0 3px; border-bottom: 1px solid #000; padding-bottom: 1px; text-transform: uppercase; }
+.kv td { padding: 2px 4px; border-bottom: .5px solid #bbb; }
+.kv .k { width: 28%; font-weight: 700; }
+.st { font-weight: 800; }
+.it th { text-align: left; font-size: 8pt; border-bottom: 1px solid #000; padding: 2px 4px; }
+.it td { padding: 2px 4px; border-bottom: .5px solid #bbb; }
+.it tr { page-break-inside: avoid; }
+.sig td { width: 50%; padding: 22px 12px 0; text-align: center; font-size: 8pt; }
+.sig .ln { border-top: .8px solid #000; padding-top: 2px; }
+.foot { margin-top: 8px; font-size: 7pt; color: #444; text-align: center; }
+</style></head><body>
+<table class="hd"><tr>
+	<td class="brand">FABRIGRAY</td><td class="title">SOBRE TÉCNICO DE LOTE</td>
+	<td class="meta"><b>{{ s.name | e }}</b><br>Lote {{ s.lote | e }}</td>
+</tr></table>
+
+<h2>Producto fabricado</h2>
+<table class="kv">
+	<tr><td class="k">Producto</td><td>{{ s.item_name | e }} ({{ s.item_code | e }})</td></tr>
+	<tr><td class="k">Lote</td><td>{{ s.lote | e }}</td></tr>
+	<tr><td class="k">Cantidad</td><td>{{ s.cantidad }} {{ (s.stock_uom or "") | e }}</td></tr>
+	<tr><td class="k">Fabricado</td><td>{{ s.fabricado_en }} — {{ (s.responsable_nombre or "") | e }}</td></tr>
+	<tr><td class="k">Registro</td><td>{{ s.registro_fabricacion | e }}{% if r.observaciones %} — {{ r.observaciones | e }}{% endif %}</td></tr>
+	<tr><td class="k">Estado del sobre</td><td class="st">{{ s.estado | upper }}</td></tr>
+</table>
+
+<h2>Aprobados</h2>
+<table class="it">
+	<thead><tr><th>Aprobado</th><th>Estado</th><th>Responsable</th><th>Fecha y hora</th><th>Observaciones</th></tr></thead>
+	<tbody>
+	{% for a in (s.mp, s.pt) %}
+		<tr><td>{{ a.tipo | e }}</td><td class="st">{{ a.estado | upper }}</td><td>{{ (a.por or "—") | e }}</td><td>{{ a.en or "—" }}</td><td>{{ (a.observaciones or "") | e }}</td></tr>
+	{% endfor %}
+	</tbody>
+</table>
+
+<h2>Pedidos atendidos por el lote</h2>
+<table class="it">
+	<thead><tr><th>Pedido</th><th>Cliente</th><th>Cantidad</th></tr></thead>
+	<tbody>
+	{% for l in r.lineas %}<tr><td>#{{ (l.commercial_name or "") | e }}</td><td>{{ (l.customer_name or "") | e }}</td><td>{{ l.cantidad }}</td></tr>{% endfor %}
+	{% if r.cantidad_sin_asignar %}<tr><td colspan="2">Excedente sin solicitud</td><td>{{ r.cantidad_sin_asignar }}</td></tr>{% endif %}
+	</tbody>
+</table>
+
+<h2>Documentación técnica ({{ s.documentos | length }})</h2>
+<table class="it">
+	<thead><tr><th>#</th><th>Tipo</th><th>Archivo</th><th>Subido por</th><th>Fecha</th></tr></thead>
+	<tbody>
+	{% for d in s.documentos %}<tr><td>{{ loop.index }}</td><td>{{ d.tipo | e }}</td><td>{{ d.nombre | e }}</td><td>{{ (d.subido_por or "") | e }}</td><td>{{ d.subido_en }}</td></tr>
+	{% else %}<tr><td colspan="5">Sin documentos adjuntos.</td></tr>{% endfor %}
+	</tbody>
+</table>
+
+<table class="sig"><tr>
+	<td><div class="ln">Fabricó — {{ (s.responsable_nombre or "") | e }}</div></td>
+	<td><div class="ln">Aprobó — Jefe de Producción</div></td>
+</tr></table>
+<div class="foot">{{ s.name | e }} · Impreso el {{ impreso_en }} (hora de Bogotá) · Los documentos van en la carpeta «documentos» del ZIP</div>
+</body></html>

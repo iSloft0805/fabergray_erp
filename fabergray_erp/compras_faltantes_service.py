@@ -490,7 +490,7 @@ _ROW_FIELDS = """
 	g.sales_order, g.commercial_name, g.customer_name, g.reported_on,
 	g.proveedor_texto, g.proveedor_clave, g.valor_unitario_estimado, g.estado_compra,
 	g.hoja_activa, g.modified, r.status AS report_status, r.work_order,
-	g.enviado_produccion_por, g.enviado_produccion_en, g.resultado_produccion
+	g.enviado_produccion_por, g.enviado_produccion_en, g.resultado_produccion, g.qty_fabricada
 """
 
 
@@ -547,9 +547,15 @@ def _decorate(rows):
 				# LÍQUIDOS: may be sent to Producción (no supplier / price needed)
 				"produccion": bool(editable and pending > 0 and area == AREA_LIQUIDOS),
 				# back from "Enviado a producción" to the purchase plan
+				# never once Producción registered fabrication for it
 				"devolver_compra": bool(
-					not resolved and not en_produccion and r.estado_compra == ESTADO_PRODUCCION
+					not resolved
+					and not en_produccion
+					and r.estado_compra == ESTADO_PRODUCCION
+					and flt(r.qty_fabricada) <= 0
 				),
+				"qty_fabricada": flt(r.qty_fabricada),
+				"qty_por_fabricar": max(flt(pending - flt(r.qty_fabricada), 6), 0.0),
 				"enviado_produccion_label": (
 					_("{0} · {1}").format(_user_fullname(r.enviado_produccion_por), fmt_bogota(r.enviado_produccion_en))
 					if r.enviado_produccion_en and r.estado_compra == ESTADO_PRODUCCION
@@ -860,6 +866,54 @@ def save_plan(rows):
 MAX_PRODUCCION_POR_ENVIO = 200
 
 
+def _administrative_state(report_names):
+	"""{report: label}: the ADMINISTRATIVE side of the order (its Pick List
+	completed / invoiced / still open in Bodega) -- never physical stock."""
+	names = [n for n in report_names if n]
+	if not names:
+		return {}
+	rows = frappe.db.sql(
+		"""
+		SELECT r.name, pl.name AS pick_list, pl.docstatus, pl.fg_invoicing_status
+		FROM `tabReporte de Faltante` r LEFT JOIN `tabPick List` pl ON pl.name = r.pick_list
+		WHERE r.name IN %(names)s
+		""",
+		{"names": tuple(names)},
+		as_dict=True,
+	)
+	out = {}
+	for r in rows:
+		if not r.pick_list:
+			continue
+		if r.fg_invoicing_status == "Facturado":
+			out[r.name] = _("Pedido facturado ({0})").format(r.pick_list)
+		elif r.docstatus == 1:
+			out[r.name] = _("Completado administrativamente ({0})").format(r.pick_list)
+		elif r.docstatus == 2:
+			out[r.name] = _("Lista de alistamiento cancelada ({0})").format(r.pick_list)
+		else:
+			out[r.name] = _("Pendiente de completar en Bodega ({0})").format(r.pick_list)
+	return out
+
+
+def production_managed_reports(report_names):
+	"""Open shortage reports whose management was handed to Producción
+	("Enviado a producción"): administratively managed. With Bodega's
+	"Completar pedidos sin importar inventario" ON, their line (0 picked) no
+	longer blocks COMPLETAR PEDIDO -- the order closes with what was really
+	picked; the product stays pending in Producción (never invented)."""
+	names = sorted({n for n in (report_names or ()) if n})
+	if not names:
+		return set()
+	return set(
+		frappe.db.sql(
+			"SELECT reporte FROM `tabGestion Faltante` WHERE reporte IN %(names)s AND estado_compra = %(prod)s",
+			{"names": tuple(names), "prod": ESTADO_PRODUCCION},
+			pluck=True,
+		)
+	)
+
+
 def send_to_production(names):
 	"""ENVIAR A PRODUCCIÓN, one or many LÍQUIDOS shortages, no supplier or
 	price needed. For each one the EXISTING routing decides (never this
@@ -952,9 +1006,12 @@ def production_requests(company):
 		as_dict=True,
 	)
 	work_order_of = {r.name: r.work_order for r in rows}
+	admin = _administrative_state([r.reporte for r in rows])
 	active = _active_work_orders(work_order_of.values())
 	groups = {}
 	for row in _decorate(rows):
+		if row["qty_por_fabricar"] <= 0:
+			continue  # fully fabricated: it left the list (see Completadas)
 		key = (row["item_code"], row["stock_uom"] or "")
 		g = groups.setdefault(
 			key,
@@ -964,6 +1021,7 @@ def production_requests(company):
 				"item_name": row["item_name"],
 				"stock_uom": row["stock_uom"],
 				"qty": 0.0,
+				"fabricado": 0.0,
 				"pedidos": set(),
 				"clientes": set(),
 				"work_orders": set(),
@@ -973,7 +1031,8 @@ def production_requests(company):
 			},
 		)
 		wo = work_order_of.get(row["name"]) if work_order_of.get(row["name"]) in active else None
-		g["qty"] += flt(row["qty_pendiente"])
+		g["qty"] += flt(row["qty_por_fabricar"])
+		g["fabricado"] += flt(row["qty_fabricada"])
 		g["pedidos"].add(row["sales_order"] or row["reporte"])
 		g["clientes"].add(row["customer_name"] or "")
 		if wo:
@@ -985,10 +1044,18 @@ def production_requests(company):
 				"reporte": row["reporte"],
 				"commercial_name": row["commercial_name"],
 				"customer_name": row["customer_name"],
-				"qty": row["qty_pendiente"],
+				"qty": row["qty_por_fabricar"],
+				"qty_fabricada": row["qty_fabricada"],
 				"reported_on_label": row["reported_on_label"],
 				"work_order": wo,
 				"enviado": row["enviado_produccion_label"],
+				# administrative progress (invoicing) vs physical availability
+				"administrativo": admin.get(row["reporte"], _("Sin lista de alistamiento")),
+				# physical side: made (or not), never "available": nothing
+				# fabricated here is registered in inventory
+				"fisico": _("Fabricado {0} · no registrado en inventario").format(fmt_qty(row["qty_fabricada"]))
+				if flt(row["qty_fabricada"]) > 0
+				else _("Pendiente de fabricar"),
 			}
 		)
 	out = []
@@ -997,6 +1064,7 @@ def production_requests(company):
 			dict(
 				g,
 				qty=flt(g["qty"], 6),
+				fabricado=flt(g["fabricado"], 6),
 				pedidos=len(g["pedidos"]),
 				clientes=len({c for c in g["clientes"] if c}),
 				work_orders=sorted(g["work_orders"]),

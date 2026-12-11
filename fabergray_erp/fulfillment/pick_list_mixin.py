@@ -112,6 +112,23 @@ class PickListPhysicalCountMixin:
     for why `validate_stock_qty()` below intentionally has the same name as,
     and replaces, the native method."""
 
+    def validate_picked_items(self):
+        """ERPNext's own rule, plus ONE controlled exception (Centro de
+        Faltantes): native validate_picked_items() turns a row left at 0 into
+        "fully picked" (picked_qty = stock_qty) on submit. A row whose shortage
+        was SENT TO PRODUCCIÓN, completed administratively by Bodega's
+        COMPLETAR PEDIDO (api.bodega._complete_pick_list, the only code that
+        sets the private token below), must keep its real 0: nothing was
+        picked and nothing may leave inventory for it. Every other row keeps
+        the native behaviour unchanged."""
+        from fabergray_erp.api.bodega import production_pending_rows
+
+        keep_zero = production_pending_rows(self)
+        super().validate_picked_items()
+        for row in self.get("locations"):
+            if row.name in keep_zero:
+                row.picked_qty = 0
+
     def validate_stock_qty(self):
         for row in self.get("locations"):
             picked_qty = flt(row.picked_qty)

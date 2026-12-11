@@ -866,3 +866,358 @@
 	}
 }
 
+/* REALIZAR FABRICACIÓN + Pendientes / Completadas --------------------- */
+.fg-produccion .fg-prod-req-views {
+	display: flex;
+	gap: 8px;
+	margin-bottom: 10px;
+}
+
+.fg-produccion .fg-prod-req-view {
+	appearance: none;
+	height: 36px;
+	padding: 0 16px;
+	border-radius: var(--fg-radius-pill);
+	border: 1px solid var(--fg-border);
+	background: var(--fg-card);
+	color: var(--fg-text-muted);
+	font-weight: 700;
+	cursor: pointer;
+}
+
+.fg-produccion .fg-prod-req-view.is-active {
+	background: var(--fg-primary);
+	border-color: var(--fg-primary);
+	color: #fff;
+}
+
+.fg-produccion .fg-prod-req-qty small {
+	display: block;
+	font-size: 0.72rem;
+	font-weight: 600;
+	color: var(--fg-text-muted);
+}
+
+.fg-produccion .fg-prod-req-actions {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 6px;
+}
+
+.fg-produccion .fg-prod-req-fab {
+	white-space: nowrap;
+	font-size: 0.75rem;
+}
+
+.fg-produccion .fg-prod-hist-day {
+	margin-bottom: 14px;
+}
+
+.fg-produccion .fg-prod-hist-date {
+	font-weight: 800;
+	margin: 6px 0;
+	color: var(--fg-text-muted);
+}
+
+.fg-prod-fab-summary {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin-bottom: 8px;
+}
+
+.fg-prod-fab-summary small,
+.fg-prod-fab-note {
+	color: var(--text-muted, #6b7280);
+	font-size: 0.8rem;
+}
+
+.fg-prod-fab-table {
+	width: 100%;
+	font-size: 0.85rem;
+}
+
+.fg-prod-fab-table th,
+.fg-prod-fab-table td {
+	padding: 4px 6px;
+	border-top: 1px solid #e5e7eb;
+	text-align: left;
+}
+
+@media (max-width: 760px) {
+	.fg-produccion .fg-prod-req-actions {
+		grid-column: 1 / -1;
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+	}
+}
+
+/* SOBRE TÉCNICO ------------------------------------------------------- */
+.fg-produccion .fg-prod-sobre {
+	font-size: 0.72rem;
+	white-space: nowrap;
+}
+
+.fg-produccion .fg-prod-sobre-st {
+	font-size: 0.7rem;
+	color: var(--fg-text-muted);
+	margin-top: 2px;
+}
+
+.fg-produccion .fg-prod-sobre-st.is-aprobado {
+	color: var(--fg-success-dark);
+	font-weight: 700;
+}
+
+.fg-produccion .fg-prod-sobre-st.is-rechazado {
+	color: #b91c1c;
+	font-weight: 700;
+}
+
+.fg-produccion .fg-prod-req-admin {
+	color: #1e40af;
+	font-weight: 600;
+}
+
+.fg-produccion .fg-prod-req-fis {
+	color: #92400e;
+}
+
+.fg-prod-st-dialog .fg-st-head {
+	display: flex;
+	justify-content: space-between;
+	gap: 10px;
+	align-items: flex-start;
+	margin-bottom: 10px;
+}
+
+.fg-prod-st-dialog .fg-st-head small,
+.fg-prod-st-dialog .fg-st-docs-head small {
+	display: block;
+	color: #6b7280;
+	font-size: 0.78rem;
+}
+
+.fg-prod-st-dialog .fg-st-badge {
+	padding: 2px 10px;
+	border-radius: 999px;
+	background: #f3f4f6;
+	font-weight: 700;
+	font-size: 0.75rem;
+	white-space: nowrap;
+}
+
+.fg-prod-st-dialog .is-aprobado .fg-st-badge,
+.fg-prod-st-dialog .fg-st-badge.is-aprobado {
+	background: #e9f9ee;
+	color: #1f9c46;
+}
+
+.fg-prod-st-dialog .is-rechazado .fg-st-badge,
+.fg-prod-st-dialog .fg-st-badge.is-rechazado {
+	background: #fdecec;
+	color: #b91c1c;
+}
+
+.fg-prod-st-dialog .fg-st-apprs {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px;
+	margin-bottom: 12px;
+}
+
+.fg-prod-st-dialog .fg-st-appr {
+	border: 1px solid #e5e7eb;
+	border-radius: 10px;
+	padding: 10px;
+}
+
+.fg-prod-st-dialog .fg-st-appr-head {
+	display: flex;
+	justify-content: space-between;
+	gap: 6px;
+}
+
+.fg-prod-st-dialog .fg-st-appr-meta {
+	font-size: 0.78rem;
+	color: #6b7280;
+	margin: 4px 0 8px;
+}
+
+.fg-prod-st-dialog .fg-st-appr-actions,
+.fg-prod-st-dialog .fg-st-actions,
+.fg-prod-st-dialog .fg-st-upload {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	align-items: center;
+}
+
+.fg-prod-st-dialog .fg-st-docs {
+	width: 100%;
+	font-size: 0.82rem;
+	margin: 6px 0 10px;
+}
+
+.fg-prod-st-dialog .fg-st-docs th,
+.fg-prod-st-dialog .fg-st-docs td {
+	padding: 4px 6px;
+	border-top: 1px solid #e5e7eb;
+	text-align: left;
+}
+
+.fg-prod-st-dialog .fg-st-upload select,
+.fg-prod-st-dialog .fg-st-upload input {
+	flex: 1 1 180px;
+	min-width: 0;
+}
+
+.fg-prod-st-dialog .fg-st-actions {
+	justify-content: flex-end;
+	margin-top: 10px;
+}
+
+@media (max-width: 760px) {
+	.fg-prod-st-dialog .fg-st-apprs {
+		grid-template-columns: 1fr;
+	}
+}
+
+@media (max-width: 760px) {
+	.fg-produccion .fg-prod-req-detail td.fg-prod-req-admin,
+	.fg-produccion .fg-prod-req-detail td.fg-prod-req-fis,
+	.fg-produccion .fg-prod-req-detail td:last-child {
+		grid-column: 1 / -1;
+		grid-row: auto;
+		text-align: left;
+	}
+}
+
+
+/* The envelope dialog lives outside .fg-shell: its own button/icon sizing. */
+.fg-prod-st-dialog .fg-icon {
+	width: 15px;
+	height: 15px;
+	stroke: currentColor;
+	fill: none;
+	flex-shrink: 0;
+}
+
+.fg-prod-st-dialog .fg-btn {
+	appearance: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: 34px;
+	padding: 0 14px;
+	border-radius: 8px;
+	border: 1.5px solid #d0d5dd;
+	background: #fff;
+	color: #1d2939;
+	font-weight: 700;
+	font-size: 0.78rem;
+	cursor: pointer;
+	text-decoration: none;
+	white-space: nowrap;
+}
+
+.fg-prod-st-dialog .fg-btn--solid-primary {
+	background: #2b7be4;
+	border-color: #2b7be4;
+	color: #fff;
+}
+
+.fg-prod-st-dialog .fg-btn--solid-primary:hover {
+	color: #fff;
+}
+
+@media (max-width: 760px) {
+	.fg-prod-st-dialog .fg-st-docs th:nth-child(4),
+	.fg-prod-st-dialog .fg-st-docs td:nth-child(4) {
+		display: none;
+	}
+}
+
+/* Fabricado / Aprobado / Registrado en inventario: three different things */
+.fg-produccion .fg-prod-states {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	margin-top: 4px;
+}
+
+.fg-produccion .fg-prod-state {
+	padding: 1px 7px;
+	border-radius: 999px;
+	font-size: 0.68rem;
+	font-weight: 700;
+	background: #f3f4f6;
+	color: #475467;
+	white-space: nowrap;
+}
+
+.fg-produccion .fg-prod-state.is-ok,
+.fg-produccion .fg-prod-state.is-aprobado {
+	background: #e9f9ee;
+	color: #1f9c46;
+}
+
+.fg-produccion .fg-prod-state.is-rechazado {
+	background: #fdecec;
+	color: #b91c1c;
+}
+
+.fg-produccion .fg-prod-state.is-no {
+	background: #fff7e0;
+	color: #b45309;
+}
+
+.fg-produccion .fg-prod-sobre-chip {
+	appearance: none;
+	border: 1px solid #d0d5dd;
+	background: #fff;
+	border-radius: 999px;
+	padding: 1px 8px;
+	margin: 1px 2px;
+	font-size: 0.72rem;
+	font-weight: 700;
+	cursor: pointer;
+	color: #475467;
+}
+
+.fg-produccion .fg-prod-sobre-chip.is-aprobado {
+	border-color: #86efac;
+	color: #1f9c46;
+}
+
+.fg-produccion .fg-prod-sobre-chip.is-rechazado {
+	border-color: #fca5a5;
+	color: #b91c1c;
+}
+
+.fg-prod-st-dialog .fg-st-lock {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	font-size: 0.76rem;
+	font-weight: 700;
+	color: #1f9c46;
+}
+
+.fg-prod-st-dialog .fg-st-hist {
+	margin-bottom: 10px;
+}
+
+.fg-prod-st-dialog .fg-st-hist summary {
+	cursor: pointer;
+	font-weight: 700;
+	font-size: 0.85rem;
+}
+
+.fg-prod-st-dialog tr.is-rect td {
+	background: #fff7e0;
+}
+

@@ -37,6 +37,9 @@ fabergray_erp.Produccion = class Produccion {
 		// SOLICITUDES DE BODEGA (sent from Gestión de faltantes · LÍQUIDOS)
 		this.requests = null;
 		this.requests_error = false;
+		this.req_view = "pendientes"; // "pendientes" | "completadas"
+		this.history = null;
+		this.history_error = false;
 
 		this.list_tab = "todas";
 		this.list_material = "";
@@ -131,6 +134,242 @@ fabergray_erp.Produccion = class Produccion {
 			});
 	}
 
+	// REALIZAR FABRICACIÓN lives in api/produccion_fabricacion.py (POST);
+	// api/produccion.py stays read only (GET).
+	fab_call(method, args, type) {
+		return new Promise((resolve, reject) => {
+			frappe.call({
+				method: "fabergray_erp.api.produccion_fabricacion." + method,
+				type: type || "GET",
+				args: args || {},
+				freeze: type === "POST",
+				callback: (r) => resolve(r.message),
+				error: (r) => reject(r),
+			});
+		});
+	}
+
+	fetch_history() {
+		return this.fab_call("get_historial_fabricacion")
+			.then((res) => {
+				this.history = res;
+				this.history_error = false;
+			})
+			.catch(() => {
+				this.history_error = true;
+			});
+	}
+
+	refresh_requests() {
+		const jobs = [this.fetch_requests()];
+		if (this.req_view === "completadas") jobs.push(this.fetch_history());
+		return Promise.all(jobs).then(() => {
+			if (this.view !== "dashboard") return;
+			this.$body.find(".fg-prod-requests-slot").html(this.render_requests_slot());
+		});
+	}
+
+	render_requests_slot() {
+		return this.req_view === "completadas"
+			? render_history_html(this.requests, this.history, this.history_error)
+			: render_requests_html(this.requests, this.requests_error);
+	}
+
+	open_fabrication(key) {
+		const g = ((this.requests && this.requests.groups) || []).find((x) => x.key === key);
+		if (!g) return;
+		const request_id = `fab-${frappe.session.user}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+		let busy = false;
+		const dialog = new frappe.ui.Dialog({
+			title: __("Realizar fabricación"),
+			fields: [
+				{
+					fieldtype: "HTML",
+					fieldname: "resumen",
+					options: `<div class="fg-prod-fab-summary">
+						<strong>${esc(g.item_name)}</strong><small>${esc(g.item_code)}</small>
+						<div>${__("Pendiente por fabricar")}: <b>${qty_with_uom(g.qty, g.stock_uom)}</b> · ${
+							cint(g.pedidos) === 1 ? __("1 pedido") : __("{0} pedidos", [cint(g.pedidos)])
+						}</div>
+						<div class="fg-prod-fab-note">${__("Se asigna primero a los pedidos más antiguos. No mueve inventario.")}</div>
+					</div>`,
+				},
+				{ fieldtype: "Float", fieldname: "cantidad", label: __("Cantidad fabricada ({0})", [g.stock_uom || ""]), reqd: 1, default: g.qty },
+				{ fieldtype: "Data", fieldname: "lote", label: __("Lote"), reqd: 1 },
+				{ fieldtype: "Small Text", fieldname: "observaciones", label: __("Observaciones (opcional)") },
+			],
+			primary_action_label: __("Registrar fabricación"),
+			primary_action: (v) => {
+				if (busy) return;
+				if (!(Number(v.cantidad) > 0)) return frappe.msgprint(__("La cantidad fabricada debe ser mayor que cero."));
+				if (!String(v.lote || "").trim()) return frappe.msgprint(__("Escribe el lote de lo fabricado."));
+				busy = true;
+				dialog.get_primary_btn().prop("disabled", true);
+				this.fab_call(
+					"registrar_fabricacion",
+					{ item_code: g.item_code, stock_uom: g.stock_uom || "", cantidad: v.cantidad, lote: v.lote, observaciones: v.observaciones || "", client_request_id: request_id },
+					"POST"
+				)
+					.then((res) => {
+						dialog.hide();
+						this.show_fabrication_result(res);
+						this.refresh_requests();
+					})
+					.catch(() => {
+						busy = false;
+						dialog.get_primary_btn().prop("disabled", false);
+					});
+			},
+		});
+		dialog.$wrapper.addClass("fg-prod-fab-dialog");
+		dialog.show();
+	}
+
+	// ---------------------------------------------------------------
+	// SOBRE TÉCNICO digital: approvals (Jefe de Producción), private
+	// documents, print and ZIP download.
+	// ---------------------------------------------------------------
+	open_envelope(name) {
+		this.fab_call("get_sobre_tecnico", { sobre: name }).then((env) => this.render_envelope(env));
+	}
+
+	render_envelope(env) {
+		const url = (method, args) =>
+			`/api/method/fabergray_erp.api.produccion_fabricacion.${method}?${new URLSearchParams(args).toString()}`;
+		const approval = (key, a) => `
+			<div class="fg-st-appr is-${esc((a.estado || "").toLowerCase())}">
+				<div class="fg-st-appr-head"><strong>${esc(a.tipo)}</strong><span class="fg-st-badge">${esc(a.estado)}</span></div>
+				<div class="fg-st-appr-meta">${a.por ? `${esc(a.por)} · ${esc(a.en)}` : __("Sin revisar")}${a.observaciones ? ` — ${esc(a.observaciones)}` : ""}</div>
+				${
+					!env.puede_aprobar
+						? ""
+						: a.estado === "Aprobado"
+						? `<div class="fg-st-appr-actions"><span class="fg-st-lock">${icon("lock", "fg-icon-sm")} ${__("Aprobado definitivo")}</span>
+							<button type="button" class="fg-btn fg-btn--ghost fg-st-decide" data-tipo="${key}" data-decision="Rechazado" data-rectify="1">${icon("pencil", "fg-icon-sm")} ${__("RECTIFICAR")}</button></div>`
+						: `<div class="fg-st-appr-actions">
+							<button type="button" class="fg-btn fg-btn--solid-primary fg-st-decide" data-tipo="${key}" data-decision="Aprobado">${icon("check", "fg-icon-sm")} ${a.estado === "Rechazado" ? __("APROBAR (REPROCESO)") : __("APROBAR")}</button>
+							${a.estado === "Rechazado" ? "" : `<button type="button" class="fg-btn fg-btn--ghost fg-st-decide" data-tipo="${key}" data-decision="Rechazado">${icon("x", "fg-icon-sm")} ${__("RECHAZAR")}</button>`}
+						</div>`
+				}
+			</div>`;
+		const docs = (env.documentos || [])
+			.map(
+				(d) => `<tr><td>${esc(d.tipo)}</td><td><a href="${url("descargar_documento_sobre", { sobre: env.name, row: d.row })}" target="_blank" rel="noopener">${esc(d.nombre)}</a></td><td>${esc(d.subido_por)}</td><td>${esc(d.subido_en)}</td></tr>`
+			)
+			.join("");
+		const dialog = new frappe.ui.Dialog({
+			title: __("Sobre técnico · Lote {0}", [env.lote]),
+			size: "large",
+			fields: [
+				{
+					fieldtype: "HTML",
+					fieldname: "body",
+					options: `
+						<div class="fg-st">
+							<div class="fg-st-head">
+								<div><strong>${esc(env.item_name)}</strong><small>${esc(env.item_code)} · ${qty_with_uom(env.cantidad, env.stock_uom)} · ${esc(env.fabricado_en)} · ${esc(env.responsable_nombre || "")}</small></div>
+								<span class="fg-st-badge is-${esc((env.estado || "").toLowerCase())}">${__("Sobre")}: ${esc(env.estado)}</span>
+							</div>
+							<div class="fg-st-apprs">${approval("mp", env.mp)}${approval("pt", env.pt)}</div>
+							${
+								(env.revisiones || []).length
+									? `<details class="fg-st-hist"><summary>${__("Historial de revisiones ({0})", [(env.revisiones || []).length])}</summary>
+										<table class="fg-st-docs"><thead><tr><th>${__("Aprobado")}</th><th>${__("Cambio")}</th><th>${__("Por")}</th><th>${__("Fecha")}</th><th>${__("Detalle")}</th></tr></thead><tbody>${env.revisiones
+											.map(
+												(r) => `<tr class="${r.rectificacion ? "is-rect" : ""}"><td>${esc(r.tipo)}</td><td>${esc(r.de)} → <b>${esc(r.a)}</b></td><td>${esc(r.por)}</td><td>${esc(r.en)}</td><td>${
+													r.rectificacion ? `<b>${__("Rectificación")}:</b> ${esc(r.motivo)}` : esc(r.observaciones)
+												}</td></tr>`
+											)
+											.join("")}</tbody></table></details>`
+									: ""
+							}
+							<div class="fg-st-docs-head"><strong>${__("Documentación técnica")}</strong><small>${__("Archivos privados: solo se abren desde Producción.")}</small></div>
+							<table class="fg-st-docs"><thead><tr><th>${__("Tipo")}</th><th>${__("Archivo")}</th><th>${__("Subido por")}</th><th>${__("Fecha")}</th></tr></thead>
+								<tbody>${docs || `<tr><td colspan="4">${__("Sin documentos todavía.")}</td></tr>`}</tbody></table>
+							<div class="fg-st-upload">
+								<select class="form-control fg-st-tipo">${(env.tipos_documento || []).map((t) => `<option>${esc(t)}</option>`).join("")}</select>
+								<input type="file" class="form-control fg-st-file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.xls,.docx,.doc,.csv,.txt">
+								<button type="button" class="fg-btn fg-btn--ghost fg-st-upload-btn">${icon("upload", "fg-icon-sm")} ${__("ADJUNTAR")}</button>
+							</div>
+							<div class="fg-st-actions">
+								<button type="button" class="fg-btn fg-btn--ghost fg-st-print">${icon("printer", "fg-icon-sm")} ${__("VER / IMPRIMIR")}</button>
+								<a class="fg-btn fg-btn--solid-primary" href="${url("descargar_sobre_tecnico", { sobre: env.name })}">${icon("download", "fg-icon-sm")} ${__("DESCARGAR SOBRE TÉCNICO")}</a>
+							</div>
+						</div>`,
+				},
+			],
+		});
+		const $w = dialog.$wrapper;
+		$w.addClass("fg-prod-st-dialog");
+		$w.find(".fg-st-decide").on("click", (e) => {
+			const tipo = $(e.currentTarget).data("tipo");
+			const decision = $(e.currentTarget).data("decision");
+			const rectify = !!$(e.currentTarget).data("rectify");
+			const ask = new frappe.ui.Dialog({
+				title: rectify ? __("Rectificar un aprobado definitivo") : decision === "Aprobado" ? __("Aprobar") : __("Rechazar"),
+				fields: rectify
+					? [
+							{ fieldtype: "HTML", options: `<div class="fg-st-appr-meta">${__("La aprobación original y este cambio quedan en el historial de revisiones.")}</div>` },
+							{ fieldtype: "Small Text", fieldname: "motivo", label: __("Motivo de la rectificación"), reqd: 1 },
+					  ]
+					: [{ fieldtype: "Small Text", fieldname: "obs", label: decision === "Aprobado" ? __("Observaciones (opcional)") : __("Motivo del rechazo"), reqd: decision !== "Aprobado" }],
+				primary_action_label: rectify ? __("RECTIFICAR") : decision === "Aprobado" ? __("APROBAR") : __("RECHAZAR"),
+				primary_action: (v) => {
+					ask.get_primary_btn().prop("disabled", true);
+					this.fab_call("aprobar_sobre_tecnico", { sobre: env.name, tipo, decision, observaciones: v.obs || "", motivo: v.motivo || "" }, "POST")
+						.then((fresh) => {
+							ask.hide();
+							dialog.hide();
+							this.render_envelope(fresh);
+							this.refresh_requests();
+						})
+						.catch(() => ask.get_primary_btn().prop("disabled", false));
+				},
+			});
+			ask.show();
+		});
+		$w.find(".fg-st-upload-btn").on("click", () => {
+			const file = $w.find(".fg-st-file").get(0).files[0];
+			if (!file) return frappe.msgprint(__("Selecciona un archivo."));
+			if (file.size > 10 * 1024 * 1024) return frappe.msgprint(__("El archivo supera 10 MB."));
+			const reader = new FileReader();
+			reader.onload = () => {
+				this.fab_call("subir_documento_sobre", { sobre: env.name, tipo: $w.find(".fg-st-tipo").val(), filename: file.name, content: reader.result }, "POST").then((fresh) => {
+					dialog.hide();
+					this.render_envelope(fresh);
+					this.refresh_requests();
+				});
+			};
+			reader.readAsDataURL(file);
+		});
+		$w.find(".fg-st-print").on("click", () => {
+			const win = window.open("", "_blank");
+			this.fab_call("ver_sobre_tecnico", { sobre: env.name }).then((r) => {
+				if (!win) return frappe.msgprint(__("El navegador bloqueó la ventana. Permite ventanas emergentes."));
+				win.document.open();
+				win.document.write(r.html);
+				win.document.close();
+			});
+		});
+		dialog.show();
+	}
+
+	show_fabrication_result(res) {
+		const lines = (res.lineas || [])
+			.map((l) => `<tr><td>#${esc(l.commercial_name)}</td><td>${esc(l.customer_name)}</td><td>${qty_with_uom(l.cantidad, res.stock_uom)}</td></tr>`)
+			.join("");
+		const extra = Number(res.cantidad_sin_asignar) > 0
+			? `<div class="fg-prod-fab-note">${__("{0} sin solicitud pendiente (excedente registrado).", [qty_with_uom(res.cantidad_sin_asignar, res.stock_uom)])}</div>`
+			: "";
+		frappe.msgprint({
+			title: __("Fabricación registrada {0}", [res.name]),
+			indicator: "green",
+			message: `<div class="fg-prod-fab-summary"><strong>${esc(res.item_name)}</strong>
+				<div>${qty_with_uom(res.cantidad, res.stock_uom)} · ${__("Lote")} <b>${esc(res.lote)}</b> · ${esc(res.responsable_nombre)} · ${esc(res.registrado_en_label)}</div></div>
+				<table class="fg-prod-fab-table"><thead><tr><th>${__("Pedido")}</th><th>${__("Cliente")}</th><th>${__("Cantidad")}</th></tr></thead><tbody>${lines}</tbody></table>${extra}`,
+		});
+	}
+
 	fetch_requests() {
 		return this.call("get_warehouse_requests")
 			.then((res) => {
@@ -183,7 +422,13 @@ fabergray_erp.Produccion = class Produccion {
 				<h1 class="fg-prod-title">${__("PRODUCCIÓN")}</h1>
 				<p class="fg-prod-subtitle">${__("Órdenes y necesidades de fabricación")}</p>
 			</div>
-			${render_requests_html(this.requests, this.requests_error)}
+			<section class="fg-prod-requests">
+				<div class="fg-prod-req-views" role="tablist">
+					<button type="button" class="fg-prod-req-view ${this.req_view === "pendientes" ? "is-active" : ""}" data-view="pendientes">${__("Pendientes")}</button>
+					<button type="button" class="fg-prod-req-view ${this.req_view === "completadas" ? "is-active" : ""}" data-view="completadas">${__("Completadas")}</button>
+				</div>
+				<div class="fg-prod-requests-slot">${this.render_requests_slot()}</div>
+			</section>
 			<div class="fg-prod-kpis-slot">${render_kpis_html(this.dashboard, this.dashboard_error, this.list_tab)}</div>
 			${render_search_bar_html(this.list_search)}
 			<div class="fg-prod-tabs" role="tablist">${render_tabs_html(this.list_tab)}</div>
@@ -272,6 +517,23 @@ fabergray_erp.Produccion = class Produccion {
 			this.refresh_list();
 		});
 
+		$b.find(".fg-prod-requests").on("click", ".fg-prod-req-fab", (e) => {
+			e.preventDefault(); // inside <summary>: never toggles the row
+			e.stopPropagation();
+			this.open_fabrication($(e.currentTarget).attr("data-key"));
+		});
+		$b.find(".fg-prod-requests").on("click", ".fg-prod-sobre", (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+			this.open_envelope($(e.currentTarget).attr("data-sobre"));
+		});
+		$b.find(".fg-prod-requests").on("click", ".fg-prod-req-view", (e) => {
+			const view = $(e.currentTarget).attr("data-view");
+			if (view === this.req_view) return;
+			this.req_view = view;
+			$b.find(".fg-prod-req-view").each((_, el) => $(el).toggleClass("is-active", $(el).attr("data-view") === view));
+			this.refresh_requests();
+		});
 		$b.find(".fg-prod-tabs").on("click", ".fg-prod-tab", (e) => this.set_tab($(e.currentTarget).attr("data-tab")));
 		$b.find(".fg-prod-kpis-slot").on("click", ".fg-prod-kpi", (e) => this.set_tab($(e.currentTarget).attr("data-tab")));
 		$b.find(".fg-prod-kpis-slot").on("click", ".fg-prod-retry-kpis", () => this.reload_kpis());
@@ -456,11 +718,11 @@ function render_requests_html(data, has_error) {
 	const head = `<div class="fg-section-head"><div class="fg-section-title">${icon("clipboard-list", "fg-icon-sm")} ${__("SOLICITUDES DE BODEGA")}</div>${
 		data ? `<span class="fg-prod-req-count">${__("{0} productos · {1} solicitudes", [cint(data.total_productos), cint(data.total_solicitudes)])}</span>` : ""
 	}</div>`;
-	if (has_error) return `<section class="fg-prod-requests">${head}<div class="fg-empty">${__("No se pudieron cargar las solicitudes de Bodega.")}</div></section>`;
+	if (has_error) return `${head}<div class="fg-empty">${__("No se pudieron cargar las solicitudes de Bodega.")}</div>`;
 	if (!data) return "";
 	const groups = data.groups || [];
 	if (!groups.length) {
-		return `<section class="fg-prod-requests">${head}<div class="fg-empty">${__("No hay solicitudes de Bodega pendientes.")}</div></section>`;
+		return `${head}<div class="fg-empty">${__("No hay solicitudes de Bodega pendientes.")}</div>`;
 	}
 	const rows = groups
 		.map((g) => {
@@ -473,6 +735,8 @@ function render_requests_html(data, has_error) {
 						<td class="fg-prod-req-num">${qty_with_uom(r.qty, g.stock_uom)}</td>
 						<td class="fg-prod-req-date">${esc(r.reported_on_label || "")}</td>
 						<td>${r.work_order ? esc(r.work_order) : `<span class="fg-prod-req-pending">${__("Sin orden de trabajo")}</span>`}</td>
+						<td class="fg-prod-req-admin">${esc(r.administrativo || "—")}</td>
+						<td class="fg-prod-req-fis">${esc(r.fisico || "")}</td>
 					</tr>`
 				)
 				.join("");
@@ -480,23 +744,92 @@ function render_requests_html(data, has_error) {
 				<details class="fg-prod-req ${pending ? "is-pending" : "is-planned"}">
 					<summary>
 						<span class="fg-prod-req-name"><strong>${esc(g.item_name)}</strong><small>${esc(g.item_code)}</small></span>
-						<span class="fg-prod-req-qty">${qty_with_uom(g.qty, g.stock_uom)}</span>
+						<span class="fg-prod-req-qty">${qty_with_uom(g.qty, g.stock_uom)}${
+							Number(g.fabricado) > 0 ? `<small>${__("Ya fabricado: {0}", [qty_with_uom(g.fabricado, g.stock_uom)])}</small>` : ""
+						}</span>
 						<span class="fg-prod-req-meta">${cint(g.pedidos) === 1 ? __("1 pedido") : __("{0} pedidos", [cint(g.pedidos)])} · ${
 							cint(g.clientes) === 1 ? __("1 cliente") : __("{0} clientes", [cint(g.clientes)])
 						}</span>
 						<span class="fg-prod-req-state">${esc(g.estado)}${
 							(g.work_orders || []).length ? `<small>${(g.work_orders || []).map(esc).join(", ")}</small>` : ""
 						}</span>
-						<span class="fg-prod-req-toggle">${__("Ver pedidos")} ${icon("chevron-down", "fg-icon-sm")}</span>
+						<span class="fg-prod-req-actions">
+							<button type="button" class="fg-btn fg-btn--solid-primary fg-prod-req-fab" data-key="${esc(g.key)}">${icon("factory", "fg-icon-sm")} ${__("REALIZAR FABRICACIÓN")}</button>
+							<span class="fg-prod-req-toggle">${__("Ver pedidos")} ${icon("chevron-down", "fg-icon-sm")}</span>
+						</span>
 					</summary>
 					<div class="fg-prod-req-detail">
-						<table><thead><tr><th>${__("Pedido")}</th><th>${__("Cliente")}</th><th>${__("Cantidad")}</th><th>${__("Reportado")}</th><th>${__("Orden de trabajo")}</th></tr></thead>
+						<table><thead><tr><th>${__("Pedido")}</th><th>${__("Cliente")}</th><th>${__("Cantidad")}</th><th>${__("Reportado")}</th><th>${__("Orden de trabajo")}</th><th>${__("Administrativo")}</th><th>${__("Físico")}</th></tr></thead>
 						<tbody>${detail}</tbody></table>
 					</div>
 				</details>`;
 		})
 		.join("");
-	return `<section class="fg-prod-requests">${head}<div class="fg-prod-req-list">${rows}</div></section>`;
+	return `${head}<div class="fg-prod-req-list">${rows}</div>`;
+}
+
+// COMPLETADAS: fabrication history grouped by day and product (total of the
+// day + every record with lot, who, when and the orders it served).
+function render_history_html(requests, history, has_error) {
+	const head = `<div class="fg-section-head"><div class="fg-section-title">${icon("circle-check-big", "fg-icon-sm")} ${__("FABRICACIONES COMPLETADAS")}</div></div>`;
+	if (has_error) return `${head}<div class="fg-empty">${__("No se pudo cargar el historial.")}</div>`;
+	if (!history) return `${head}<div class="fg-empty">${__("Cargando…")}</div>`;
+	const days = history.dias || [];
+	if (!days.length) return `${head}<div class="fg-empty">${__("Todavía no hay fabricaciones registradas.")}</div>`;
+	return `${head}${days
+		.map(
+			(d) => `<div class="fg-prod-hist-day">
+				<div class="fg-prod-hist-date">${esc(d.dia_label)}</div>
+				${(d.productos || [])
+					.map(
+						(p) => `<details class="fg-prod-req is-planned">
+							<summary>
+								<span class="fg-prod-req-name"><strong>${esc(p.item_name)}</strong><small>${esc(p.item_code)}</small></span>
+								<span class="fg-prod-req-qty">${qty_with_uom(p.total, p.stock_uom)}<small>${__("fabricado en el día")}</small></span>
+								<span class="fg-prod-req-meta">${(p.registros || []).length === 1 ? __("1 registro") : __("{0} registros", [(p.registros || []).length])}</span>
+								<span class="fg-prod-req-state">${__("Sobres técnicos")}: ${(p.registros || [])
+									.map((r) =>
+										r.sobre
+											? `<button type="button" class="fg-prod-sobre-chip fg-prod-sobre is-${esc((r.sobre.estado || "").toLowerCase())}" data-sobre="${esc(r.sobre.name)}" title="${__("Abrir sobre técnico")}">${esc(r.lote)} · ${esc(r.sobre.estado)}</button>`
+											: esc(r.lote)
+									)
+									.join(" ")}</span>
+								<span class="fg-prod-req-toggle">${__("Ver detalle")} ${icon("chevron-down", "fg-icon-sm")}</span>
+							</summary>
+							<div class="fg-prod-req-detail"><table>
+								<thead><tr><th>${__("Registro")}</th><th>${__("Hora")}</th><th>${__("Cantidad")}</th><th>${__("Lote")}</th><th>${__("Responsable")}</th><th>${__("Pedidos")}</th><th>${__("Sobre técnico")}</th></tr></thead>
+								<tbody>${(p.registros || [])
+									.map(
+										(r) => `<tr>
+											<td class="fg-prod-req-order">${esc(r.name)}</td>
+											<td class="fg-prod-req-date">${esc(r.registrado_en_label)}</td>
+											<td class="fg-prod-req-num">${qty_with_uom(r.cantidad, p.stock_uom)}</td>
+											<td>${esc(r.lote)}</td>
+											<td class="fg-prod-req-client">${esc(r.responsable_nombre)}</td>
+											<td>${(r.lineas || []).map((l) => `#${esc(l.commercial_name)} (${qty_with_uom(l.cantidad, p.stock_uom)})`).join(", ")}${
+												Number(r.cantidad_sin_asignar) > 0 ? ` · ${__("excedente")} ${qty_with_uom(r.cantidad_sin_asignar, p.stock_uom)}` : ""
+											}</td>
+											<td>${
+												r.sobre
+													? `<button type="button" class="fg-btn fg-btn--ghost fg-prod-sobre" data-sobre="${esc(r.sobre.name)}">${icon("folder-open", "fg-icon-sm")} ${__("SOBRE TÉCNICO")}</button>
+														<div class="fg-prod-states">
+															<span class="fg-prod-state is-ok">${__("Fabricado")} ✓</span>
+															<span class="fg-prod-state is-${esc((r.sobre.estado || "").toLowerCase())}">${__("Aprobado")}: ${esc(r.sobre.estado)}</span>
+															<span class="fg-prod-state is-no">${__("Registrado en inventario: No")}</span>
+														</div>
+														<div class="fg-prod-sobre-st">MP ${esc(r.sobre.mp_estado)} · PT ${esc(r.sobre.pt_estado)} · ${cint(r.sobre.documentos)} ${__("docs")}</div>`
+													: "—"
+											}</td>
+										</tr>`
+									)
+									.join("")}</tbody>
+							</table></div>
+						</details>`
+					)
+					.join("")}
+			</div>`
+		)
+		.join("")}`;
 }
 
 function esc(value) {
