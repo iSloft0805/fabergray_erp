@@ -151,9 +151,25 @@ class TestCentroControlOperativoVolume(CentroTestMixin, IntegrationTestCase):
 			self.assertLessEqual(len(last["rows"]), 100)
 			self.assertLess(q.n, MAX_QUERIES)
 			self.assertLess(t_kanban, MAX_SECONDS[n])
+			# The universe really processed (no cache: the service has none;
+			# every call re-reads the database).
+			processed = cs.load_orders(COMPANY)
+			self.assertEqual(sum(1 for o in processed if o["stage"] != cs.STAGE_DELIVERED), active)
+			# Only-active universe: deliveries pushed out of the visible window
+			# so the time reflects the n active orders alone.
+			future = cs.planning_now(cs.settings().zona_horaria) + timedelta(days=60)
+			with patch.object(cs, "planning_now", return_value=future), _Counter() as q2:
+				t = time.monotonic()
+				only = cs.dashboard(COMPANY, {}, view="kanban")
+				t_only = time.monotonic() - t
+			only_processed = sum(c["count"] for c in only["columns"])
+			self.assertEqual(only["indicators"]["conditions"]["entregados"], 0)
+			self.assertGreaterEqual(only_processed, n)
 			_report(
-				f"VOLUMEN {n}: activos {active} · kanban {t_kanban:.2f}s ({q.n} consultas SQL) · "
-				f"última página tabla {t_table:.2f}s · filtro atrasados {t_filter:.2f}s ({late['total']} pedidos)"
+				f"VOLUMEN {n}: universo procesado {len(processed)} pedidos (activos {active}, entregados en ventana "
+				f"{len(processed) - active}) · kanban {t_kanban:.2f}s ({q.n} consultas SQL) · "
+				f"última página tabla {t_table:.2f}s · filtro atrasados {t_filter:.2f}s ({late['total']} pedidos) · "
+				f"SOLO ACTIVOS: {only_processed} pedidos en {t_only:.2f}s ({q2.n} consultas)"
 			)
 			return pls
 		finally:

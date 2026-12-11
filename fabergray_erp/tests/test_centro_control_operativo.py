@@ -535,3 +535,144 @@ class TestCentroControlOperativo(CentroTestMixin, IntegrationTestCase):
 			api.get_order(so.name)
 			api.set_priority(so.name, "Urgente", "Validar que no hay movimientos", expected_version=committed["tracking_version"])
 		self.assertEqual({dt: frappe.db.count(dt) for dt in before}, after_so)
+
+	# =====================================================================
+	# Final review (Fase 1): indicators vs listings, production pending after
+	# invoicing, cancelled orders, direct Desk/REST access, configuration.
+	# =====================================================================
+
+	def test_22_every_indicator_matches_the_listing_it_opens(self):
+		customer = self.world.customer(self._unique("Indicadores"))
+		late, today_so, blocked = self._so(customer=customer), self._so(customer=customer), self._so(customer=customer)
+		self._so(customer=customer)  # unscheduled
+		pl = self.world.pick_list_for(blocked, self.wh.name)
+		self._report(
+			item_code=self.item.name, route="Blocked", warehouse=self.wh.name, qty_solicitada=5, qty_disponible=0,
+			qty_faltante=5, detected_by="Bodega", reported_by="Administrator", reported_on=now_datetime(),
+			status="Abierto", pick_list=pl.name, sales_order=blocked.name, shortage_reason="Configuración incompleta",
+		)
+		self._commit(late.name, days=0)
+		self._commit(today_so.name, days=2)
+		with fx.as_user(self.coord_user):
+			api.set_priority(today_so.name, "Urgente", "Urgencia para validar indicadores", expected_version=self._row(today_so.name)["tracking_version"])
+		later = cs.planning_now(cs.settings().zona_horaria) + timedelta(days=1)
+		with patch.object(cs, "planning_now", return_value=later):
+			for extra in ({}, {"stage": cs.STAGE_PENDING_PICKING}, {"priority": "Urgente"}):
+				base = {"customer": customer.name, **extra}
+				data = cs.dashboard(COMPANY, base, view="tabla")
+				for condition, count in data["indicators"]["conditions"].items():
+					listed = cs.dashboard(COMPANY, {**base, "condition": condition}, view="tabla", page_length=100)
+					self.assertEqual(listed["total"], count, (extra, condition))
+				data = cs.dashboard(COMPANY, {k: v for k, v in base.items() if k != "stage"}, view="kanban")
+				for stage, value in data["indicators"]["stages"].items():
+					listed = cs.dashboard(COMPANY, {**{k: v for k, v in base.items() if k != "stage"}, "stage": stage}, view="tabla")
+					self.assertEqual(listed["total"], value["count"], (extra, stage))
+					column = next(c for c in data["columns"] if c["stage"] == stage)
+					self.assertEqual(column["count"], value["count"])
+			data = cs.dashboard(COMPANY, {"customer": customer.name}, view="tabla")
+			conditions = data["indicators"]["conditions"]
+			self.assertEqual(conditions["activos"], 4)
+			self.assertEqual(conditions["atrasados"], 1)
+			self.assertEqual(conditions["hoy"], 0)
+			self.assertEqual(conditions["manana"], 1)
+			self.assertEqual(conditions["sin_programar"], 2)
+			self.assertEqual(conditions["bloqueados"], 1)
+			self.assertEqual(conditions["urgentes"], 1)
+
+	def test_23_invoiced_with_quantities_pending_production_stays_visible(self):
+		customer = self._stop_customer()
+		so, pl = self._facturado_pick_list(customer=customer)
+		report = self._report(
+			item_code=self.item.name, route="Manufacture", warehouse=self.wh.name, qty_solicitada=5, qty_disponible=3,
+			qty_faltante=2, detected_by="Bodega", reported_by="Administrator", reported_on=now_datetime(),
+			status="En Proceso", pick_list=pl.name, sales_order=so.name, shortage_reason="Producción pendiente",
+		)
+		row = self._row(so.name)
+		self.assertEqual(row["stage"], cs.STAGE_DISPATCH)
+		self.assertEqual(len(row["pending_production"]), 1)
+		driver = self._driver(self._unique("Conductor")).name
+		with fx.as_user(self.recorrido_user):
+			route = self._plan_route(self._create_route(pick_lists=[pl.name], driver=driver)["name"])
+		route = self._start(route["name"])
+		self._deliver(route["name"], route["stops"][0]["name"], payment_status="Crédito")
+		row = self._row(so.name)
+		self.assertEqual(row["stage"], cs.STAGE_SUPPLY)  # delivered, but NOT finished
+		self.assertTrue(row["partial"])
+		self.assertEqual(row["pending_production"][0]["qty"], 2)
+		data = cs.dashboard(COMPANY, {"search": so.name}, view="tabla")
+		self.assertEqual(data["indicators"]["conditions"]["entregados"], 0)
+		self.assertEqual(data["indicators"]["conditions"]["parcialmente_entregados"], 1)
+		self.assertEqual(data["indicators"]["conditions"]["pendiente_produccion"], 1)
+		# Visible even when the delivery falls outside the delivered window.
+		later = cs.planning_now(cs.settings().zona_horaria) + timedelta(days=60)
+		with patch.object(cs, "planning_now", return_value=later):
+			self.assertEqual(cs.dashboard(COMPANY, {"search": so.name}, view="tabla")["total"], 1)
+		frappe.db.set_value("Reporte de Faltante", report.name, "status", "Resuelto", update_modified=False)  # test setup
+		self.assertEqual(self._row(so.name)["stage"], cs.STAGE_DELIVERED)
+
+	def test_24_cancelled_order_without_amendment_is_not_listed(self):
+		so = self._so()
+		so.reload()
+		so.cancel()
+		self.assertIsNone(cs.one_order(COMPANY, so.name))
+		self.assertEqual(cs.dashboard(COMPANY, {"search": so.name}, view="tabla")["total"], 0)
+		self._track_order(so.name)
+		with fx.as_user(self.coord_user), self.assertRaises(ss.SeguimientoError):
+			api.commit(so.name, str(self._today() + timedelta(days=1)))
+		with self.assertRaises(frappe.DoesNotExistError):
+			cs.order_detail(COMPANY, so.name)
+
+	def test_25_direct_desk_and_rest_writes_are_refused(self):
+		import frappe.client as client
+
+		so = self._so(owner=self.seller_user)
+		self._commit(so.name, days=2)
+		event = frappe.get_doc("Seguimiento de Pedido", so.name).eventos[0].name
+		other = self._so()
+		self._track_order(other.name)
+		for user in (self.coord_user, "Administrator"):
+			with fx.as_user(user):
+				with self.assertRaises(frappe.PermissionError):
+					client.insert({"doctype": "Seguimiento de Pedido", "commercial_name": other.name, "company": COMPANY, "sales_order": other.name})
+				with self.assertRaises(frappe.PermissionError):
+					client.set_value("Seguimiento de Pedido", so.name, "fecha_comprometida_original", str(self._today() + timedelta(days=9)))
+				with self.assertRaises(frappe.PermissionError):
+					client.set_value("Seguimiento de Pedido Evento", event, "motivo", "historial alterado")
+				with self.assertRaises(frappe.PermissionError):
+					client.insert({"doctype": "Seguimiento de Pedido Evento", "parent": so.name, "parenttype": "Seguimiento de Pedido", "parentfield": "eventos", "tipo": "Reprogramación"})
+				with self.assertRaises((frappe.PermissionError, frappe.ValidationError)):
+					client.delete("Seguimiento de Pedido", so.name)
+		doc = frappe.get_doc("Seguimiento de Pedido", so.name)
+		self.assertEqual(len(doc.eventos), 1)
+		self.assertNotEqual(doc.eventos[0].motivo, "historial alterado")
+		self.assertFalse(frappe.db.exists("Seguimiento de Pedido", other.name))
+		# The seller can register through the service only: no reading.
+		with fx.as_user(self.seller_user):
+			with self.assertRaises(frappe.PermissionError):
+				client.get_list("Seguimiento de Pedido")
+			with self.assertRaises(frappe.PermissionError):
+				client.get("Seguimiento de Pedido", so.name)
+		# A coordinator of another company does not see this company's rows.
+		other_company = frappe.db.get_value("Company", {"name": ["!=", COMPANY]}, "name")
+		if other_company:
+			coord = self.world.user(f"fgcco-coord-iso-{self.world.namespace.lower()}@example.com", ["Coordinador de Operaciones"])
+			self.world.company_user_permission(coord, other_company)
+			with fx.as_user(coord):
+				names = [r.name for r in frappe.get_list("Seguimiento de Pedido", limit_page_length=0)]
+				self.assertNotIn(so.name, names)
+				with self.assertRaises(frappe.PermissionError):
+					api.get_order(so.name, company=COMPANY)
+
+	def test_26_operational_settings_permissions_and_validation(self):
+		import frappe.client as client
+
+		with fx.as_user(self.seller_user), self.assertRaises(frappe.PermissionError):
+			client.set_value("Configuracion Operativa", "Configuracion Operativa", "capacidad_bodega_pedidos", 99)
+		with fx.as_user(self.bodega_only), self.assertRaises(frappe.PermissionError):
+			client.set_value("Configuracion Operativa", "Configuracion Operativa", "capacidad_bodega_pedidos", 99)
+		with fx.as_user(self.coord_user), self.assertRaises(frappe.ValidationError):
+			client.set_value("Configuracion Operativa", "Configuracion Operativa", "capacidad_bodega_pedidos", -1)
+		with fx.as_user(self.coord_user), self.assertRaises(frappe.ValidationError):
+			client.set_value("Configuracion Operativa", "Configuracion Operativa", "dias_entregados_visibles", 365)
+		frappe.db.rollback()
+		self.assertEqual(cs.settings().zona_horaria, "America/Bogota")

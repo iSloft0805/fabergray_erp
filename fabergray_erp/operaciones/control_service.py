@@ -316,8 +316,9 @@ def load_orders(company, delivered_days=None, tz_name=None, roots=None):
 			pl.docstatus = 0
 			OR NOT EXISTS (SELECT 1 FROM `tabRecorrido Parada` p WHERE p.pick_list = pl.name AND p.status = %(delivered)s)
 			OR EXISTS (SELECT 1 FROM `tabRecorrido Parada` p WHERE p.pick_list = pl.name AND p.status = %(delivered)s
-				AND COALESCE(p.delivered_on, p.regularized_on, p.modified) >= %(cutoff)s))""",
-		{"company": company, "delivered": STOP_DELIVERED, "cutoff": cutoff_system},
+				AND COALESCE(p.delivered_on, p.regularized_on, p.modified) >= %(cutoff)s)
+			OR EXISTS (SELECT 1 FROM `tabReporte de Faltante` r WHERE r.pick_list = pl.name AND r.status IN %(open)s))""",
+		{"company": company, "delivered": STOP_DELIVERED, "cutoff": cutoff_system, "open": OPEN_SHORTAGE},
 		pluck=True,
 	)
 	pl_orders = _sql_in(
@@ -522,6 +523,14 @@ def _classify(root, names, so_rows, pls_by_so, pl_rows, shortages, issued_on, st
 
 	delivered_pls = [k for k, v in states.items() if v[0] == STAGE_DELIVERED]
 	partial = bool(delivered_pls) and bool(pending_states)
+	open_in_delivered = [r for p in delivered_pls for r in shortages.get(p, [])]
+	if stage == STAGE_DELIVERED and open_in_delivered:
+		# Delivered, but quantities are still pending (production/purchase):
+		# the order is NOT finished -- it stays visible until resolved.
+		stage = STAGE_SUPPLY
+		partial = True
+		entered = min(get_datetime(r.creation) for r in open_in_delivered)
+		notes.append(_("Entregado parcialmente: quedan cantidades pendientes de abastecimiento o fabricación"))
 	delivered_date = None
 	if stage == STAGE_DELIVERED:
 		stop = max((states[k][2]["stop"] for k in delivered_pls), key=lambda s: get_datetime(s.delivered_on or s.regularized_on or s.modified))
@@ -803,7 +812,7 @@ def sort_key(o):
 	)
 
 
-def indicators(orders, conf, today):
+def indicators(orders, conf, today, stage_universe=None):
 	active = [o for o in orders if o["stage"] != STAGE_DELIVERED]
 	counts = {c: 0 for c in CONDITIONS}
 	for o in orders:
@@ -811,7 +820,7 @@ def indicators(orders, conf, today):
 			if has_condition(o, c):
 				counts[c] += 1
 	stages = {s: {"count": 0, "value": 0.0} for s in STAGES}
-	for o in orders:
+	for o in orders if stage_universe is None else stage_universe:
 		stages[o["stage"]]["count"] += 1
 		stages[o["stage"]]["value"] = flt(stages[o["stage"]]["value"] + o["value"], 2)
 	shortage_lines = [line for o in active for line in o["pending_purchase"] + o["pending_production"] + o["blocked_lines"]]
@@ -868,7 +877,12 @@ def dashboard(company, filters, view="kanban", page=1, page_length=50):
 		"planning_now": planning_now(conf.zona_horaria).isoformat(timespec="minutes"),
 		"today": str(today),
 		"filters": {k: str(v) for k, v in f.items()},
-		"indicators": indicators(base, conf, today),
+		# Every indicator counts exactly what its listing shows: computed
+		# with all filters except the one the indicator itself sets.
+		"indicators": indicators(
+			apply_filters(base, frappe._dict({k: v for k, v in f.items() if k != "condition"})), conf, today,
+			stage_universe=apply_filters(base, frappe._dict({k: v for k, v in f.items() if k != "stage"})),
+		),
 		"total": len(selected),
 		"labels": {"stages": {s: _(STAGE_LABELS[s]) for s in STAGES}, "semaphores": {s: _(SEM_LABELS[s]) for s in SEMAPHORES}},
 	}
