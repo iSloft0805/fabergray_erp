@@ -3567,6 +3567,13 @@ body.fg-cm-open {
 	color: var(--fg-primary-dark);
 }
 
+/* Productos sin tasa de valoración (public/js/valoracion_bodega.js). */
+.fg-cm-banner--danger {
+	background: var(--fg-danger-tint, #fdecec);
+	color: var(--fg-danger, #dc2626);
+	font-weight: 700;
+}
+
 .fg-cm-tabs {
 	display: flex;
 	gap: 8px;

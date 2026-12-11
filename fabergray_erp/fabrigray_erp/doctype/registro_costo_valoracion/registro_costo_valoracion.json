@@ -1,0 +1,193 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "RCV-.YYYY.-.#####",
+ "creation": "2026-12-11 00:00:00.000000",
+ "description": "Costo unitario real registrado por Jefe de Bodega o System Manager para un producto sin tasa de valoración válida. Solo lo escribe fabergray_erp.fulfillment.valuation_service.",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "item_code",
+  "item_name",
+  "stock_uom",
+  "company",
+  "currency",
+  "column_break_rate",
+  "previous_rate",
+  "registered_rate",
+  "overwrite_confirmed",
+  "section_break_reason",
+  "reason",
+  "purchase_reference",
+  "suggestion_source",
+  "warehouses",
+  "column_break_ref",
+  "pick_list",
+  "completado_masivo",
+  "registered_by",
+  "registered_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "label": "Producto",
+   "read_only": 1,
+   "options": "Item",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "label": "Nombre",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "stock_uom",
+   "fieldtype": "Data",
+   "label": "Unidad de inventario",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Empresa",
+   "read_only": 1,
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Moneda",
+   "read_only": 1,
+   "options": "Currency"
+  },
+  {
+   "fieldname": "column_break_rate",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "previous_rate",
+   "fieldtype": "Currency",
+   "label": "Tasa de valoración anterior",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "registered_rate",
+   "fieldtype": "Currency",
+   "label": "Costo unitario registrado",
+   "read_only": 1,
+   "options": "currency",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "overwrite_confirmed",
+   "fieldtype": "Check",
+   "label": "Reemplazo confirmado expresamente",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_reason",
+   "fieldtype": "Section Break",
+   "label": "Justificación"
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Motivo",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "purchase_reference",
+   "fieldtype": "Data",
+   "label": "Referencia de compra",
+   "read_only": 1
+  },
+  {
+   "fieldname": "suggestion_source",
+   "fieldtype": "Data",
+   "label": "Fuente sugerida usada",
+   "read_only": 1
+  },
+  {
+   "fieldname": "warehouses",
+   "fieldtype": "Small Text",
+   "label": "Almacenes",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_ref",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "pick_list",
+   "fieldtype": "Link",
+   "label": "Pick List",
+   "read_only": 1,
+   "options": "Pick List"
+  },
+  {
+   "fieldname": "completado_masivo",
+   "fieldtype": "Link",
+   "label": "Completado masivo",
+   "read_only": 1,
+   "options": "Completado Masivo Bodega"
+  },
+  {
+   "fieldname": "registered_by",
+   "fieldtype": "Link",
+   "label": "Registrado por",
+   "read_only": 1,
+   "options": "User",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "registered_on",
+   "fieldtype": "Datetime",
+   "label": "Registrado el",
+   "read_only": 1,
+   "in_list_view": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-11 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Fabrigray ERP",
+ "name": "Registro Costo Valoracion",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "create": 1
+  },
+  {
+   "role": "Jefe de Bodega",
+   "read": 1,
+   "report": 1,
+   "print": 1,
+   "create": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "item_code",
+ "track_changes": 1
+}

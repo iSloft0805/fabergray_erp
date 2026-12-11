@@ -7,7 +7,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-07 00:00:00.000000",
+ "modified": "2026-12-11 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Fabrigray ERP",
  "naming_rule": "Expression",
@@ -158,6 +158,13 @@
    "fieldtype": "Long Text",
    "label": "Cantidades completadas administrativamente",
    "read_only": 1
+  },
+  {
+   "fieldname": "valuation_problems",
+   "fieldtype": "Long Text",
+   "label": "Productos sin tasa de valoración",
+   "read_only": 1,
+   "description": "Detalle (JSON) de los productos sin tasa de valoración válida que bloquearon este pedido; se limpia al reintentarlo."
   }
  ],
  "field_order": [
@@ -178,6 +185,7 @@
   "column_break_result",
   "processed_on",
   "stock_entry",
-  "filled_lines"
+  "filled_lines",
+  "valuation_problems"
  ]
 }

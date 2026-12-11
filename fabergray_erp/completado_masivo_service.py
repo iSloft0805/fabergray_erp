@@ -60,6 +60,7 @@ from fabergray_erp import commercial_lines
 from fabergray_erp.fulfillment import bodega_settings, shortage_invoice
 from fabergray_erp.fulfillment.pick_list_guard import TOLERANCE
 from fabergray_erp.fulfillment.stock_issue_service import IncompleteStockIssueError, InsufficientStockForIssueError
+from fabergray_erp.fulfillment import valuation_service
 from fabergray_erp.sales_order_naming import root_commercial_name
 from fabergray_erp.warehouses import non_picking_warehouses
 
@@ -109,12 +110,13 @@ EXCLUSION_REASONS = {
 	"inconsistencia": "Inconsistencia de cantidades o asignaciones",
 	"almacen_no_valido": "Tiene líneas por completar en un almacén no válido para alistamiento",
 	"inventario_insuficiente": "Inventario insuficiente (la política «Completar sin inventario» está desactivada)",
+	"sin_valoracion": "Sin tasa de valoración válida para completarlo sin inventario",
 }
 
 _SERVICE_TOKEN = object()
 #: Structured detail other paths leave on frappe.local.response; a refused
 #: order must not leak it into the worker's or the API's response.
-_RESPONSE_SIDE_CHANNELS = ("fg_stock_shortages", "fg_incomplete_stock_issue")
+_RESPONSE_SIDE_CHANNELS = ("fg_stock_shortages", "fg_incomplete_stock_issue", "fg_valuation_problems")
 
 
 class CompletadoMasivoError(frappe.ValidationError):
@@ -487,10 +489,14 @@ def stock_shortages(f):
 	return out
 
 
-def classify(f, force_enabled, check_stock=True):
-	"""frappe._dict(code, detail, fill, without_stock, shortages). code None
-	= eligible. Same rules for the preview and for the locked re-read."""
-	result = frappe._dict(code=None, detail=None, fill=[], without_stock=False, shortages=[])
+def classify(f, force_enabled, check_stock=True, valuation_memo=None):
+	"""frappe._dict(code, detail, fill, without_stock, shortages,
+	valuation_problems). code None = eligible. Same rules for the preview
+	and for the locked re-read. A forced order (stock short, policy ON) also
+	needs a valid valuation rate for every short item/warehouse, under
+	ERPNext's own conditions (fulfillment.valuation_service) -- the same
+	check COMPLETAR PEDIDO repeats under lock."""
+	result = frappe._dict(code=None, detail=None, fill=[], without_stock=False, shortages=[], valuation_problems=[])
 	header = f.header
 
 	def refuse(code, detail=None):
@@ -534,6 +540,27 @@ def classify(f, force_enabled, check_stock=True):
 			if not force_enabled:
 				return refuse("inventario_insuficiente", _shortage_text(result.shortages))
 			result.without_stock = True
+			pairs = [
+				{"item_code": s["item_code"], "warehouse": s["warehouse"], "qty": s["shortage_qty"]}
+				for s in result.shortages
+			]
+			problems, _validated = valuation_service.problems_for(
+				header.company, pairs, with_suggestions=False, memo=valuation_memo
+			)
+			if problems:
+				for p in problems:
+					p["orders"] = [f.commercial_name or f.name]
+				result.valuation_problems = problems
+				return refuse(
+					"sin_valoracion",
+					"; ".join(
+						"{0} ({1})".format(
+							p["item_code"],
+							_("REQUIERE AJUSTE DE INVENTARIO") if p["requires_adjustment"] else _("sin costo"),
+						)
+						for p in problems
+					),
+				)
 	return result
 
 
@@ -570,6 +597,7 @@ def preview_row(f, c):
 		"fill_units": flt(sum(line["fill_qty"] for line in c.fill), 6),
 		"without_stock": bool(c.without_stock),
 		"stock_shortages": c.shortages,
+		"valuation_problems": c.get("valuation_problems") or [],
 	}
 
 
@@ -578,7 +606,22 @@ def build_preview(company, date_from, date_to, search):
 	force_enabled = bodega_settings.force_complete_enabled()
 	names = candidate_names(company, date_from, date_to, search)
 	facts = load_facts(names)
-	return [preview_row(facts[name], classify(facts[name], force_enabled)) for name in names if name in facts]
+	memo = {}
+	return [
+		preview_row(facts[name], classify(facts[name], force_enabled, valuation_memo=memo))
+		for name in names
+		if name in facts
+	]
+
+
+def valuation_required(company, problems):
+	"""Products that need a valuation, grouped by product (one cost per
+	product, never repeated per order), with the suggestions of each."""
+	groups = valuation_service.group_by_item(problems)
+	for g in groups:
+		first = g["warehouses"][0]["warehouse"] if g["warehouses"] else None
+		g["suggestions"] = valuation_service.suggestions(g["item_code"], first, company) if first else []
+	return groups
 
 
 def summarize(rows):
@@ -588,6 +631,7 @@ def summarize(rows):
 		"eligible": len(eligible),
 		"excluded": len(rows) - len(eligible),
 		"with_pending_shortages": sum(1 for r in rows if r["reason_code"] == "faltante_pendiente"),
+		"without_valuation": sum(1 for r in rows if r["reason_code"] == "sin_valoracion"),
 		"inconsistent": sum(1 for r in rows if r["reason_code"] == "inconsistencia"),
 		"without_stock": sum(1 for r in eligible if r["without_stock"]),
 		"orders_with_fill": sum(1 for r in eligible if r["fill"]),
@@ -796,6 +840,21 @@ def process_item_isolated(batch_name, item_name):
 			RESULT_SKIPPED,
 			reason_text("inventario_insuficiente", _shortage_text(getattr(e, "shortages", ()) or ())),
 		)
+	except valuation_service.MissingValuationRateForForcedIssueError as e:
+		frappe.db.rollback()
+		problems = list(getattr(e, "problems", ()) or ())
+		item_row = frappe.db.get_value(ITEM, item_name, ["commercial_name", "pick_list"], as_dict=True) or {}
+		for p in problems:
+			p["orders"] = [item_row.get("commercial_name") or item_row.get("pick_list")]
+		_record(
+			item_name,
+			RESULT_ERROR,
+			reason_text(
+				"sin_valoracion",
+				", ".join(sorted({p["item_code"] for p in problems})),
+			),
+			valuation_problems=valuation_service.problems_json(problems) if problems else None,
+		)
 	except IncompleteStockIssueError as e:
 		frappe.db.rollback()
 		_record(
@@ -815,10 +874,10 @@ def process_item_isolated(batch_name, item_name):
 			frappe.local.response.pop(key, None)
 
 
-def _record(item_name, result, message):
+def _record(item_name, result, message, **values):
 	item = frappe.get_doc(ITEM, item_name, for_update=True)
 	if item.result == RESULT_PENDING:
-		_finish_item(item, result, message)
+		_finish_item(item, result, message, **values)
 	frappe.db.commit()
 
 
@@ -1024,6 +1083,73 @@ def resume(batch_name):
 	batch.heartbeat_on = now_datetime()
 	batch.last_error = _("Reanudado por {0} el {1}.").format(frappe.session.user, now_datetime())
 	authorize(batch).save()
+	enqueue(batch)
+	return batch
+
+
+def batch_valuation_problems(batch_name):
+	"""Every problem recorded on this batch's orders that failed for lack of
+	valuation (still Error), re-resolved NOW: a product already resolved by
+	a registered cost is reported as resolved."""
+	problems = []
+	for row in frappe.get_all(
+		ITEM,
+		filters={"completado_masivo": batch_name, "result": RESULT_ERROR, "valuation_problems": ["is", "set"]},
+		fields=["name", "valuation_problems"],
+		limit_page_length=0,
+	):
+		try:
+			problems.extend(json.loads(row.valuation_problems) or [])
+		except ValueError:
+			continue
+	return problems
+
+
+def retry_valuation_failed(batch_name):
+	"""Back to Pendiente every order of a FINISHED batch that failed only for
+	lack of valuation, and re-enqueue it (same batch, same physical
+	confirmation, new worker token). The worker revalidates each order under
+	its locks exactly as the first time: nothing is duplicated (COMPLETAR
+	PEDIDO is idempotent and a failed order was rolled back whole)."""
+	if not _lock_batch(batch_name):
+		frappe.throw(_("El completado masivo no existe."), frappe.DoesNotExistError)
+	batch = frappe.get_doc(BATCH, batch_name)
+	if batch.status != STATUS_DONE_WITH_ERRORS:
+		frappe.throw(
+			_("Solo se pueden reintentar pedidos de un completado masivo terminado con errores."), CompletadoMasivoError
+		)
+	names = frappe.get_all(
+		ITEM,
+		filters={"completado_masivo": batch_name, "result": RESULT_ERROR, "valuation_problems": ["is", "set"]},
+		pluck="name",
+		limit_page_length=0,
+	)
+	if not names:
+		frappe.throw(_("No hay pedidos bloqueados por valoración para reintentar."), CompletadoMasivoError)
+	running = active_batch(batch.company)
+	if running and running.name != batch.name:
+		frappe.throw(
+			_("Ya hay un completado masivo activo ({0}). Espera a que termine.").format(running.name), ActiveBatchError
+		)
+	batch.status = STATUS_QUEUED
+	batch.worker_token = uuid.uuid4().hex
+	batch.active_company_lock = batch.company
+	batch.heartbeat_on = now_datetime()
+	batch.finished_on = None
+	batch.last_error = _("Reintento de {0} pedido(s) bloqueados por valoración, por {1} el {2}.").format(
+		len(names), frappe.session.user, now_datetime()
+	)
+	frappe.db.savepoint("cmb_retry_lock")
+	try:
+		authorize(batch).save()
+	except (frappe.UniqueValidationError, frappe.DuplicateEntryError):
+		frappe.db.rollback(save_point="cmb_retry_lock")
+		frappe.throw(_("Ya hay un completado masivo activo. Espera a que termine."), ActiveBatchError)
+	for name in names:
+		item = frappe.get_doc(ITEM, name, for_update=True)
+		item.update({"result": RESULT_PENDING, "message": _("Reintento tras registrar la valoración."), "processed_on": None, "valuation_problems": None})
+		authorize(item).save()
+	_refresh_counters(batch_name)
 	enqueue(batch)
 	return batch
 

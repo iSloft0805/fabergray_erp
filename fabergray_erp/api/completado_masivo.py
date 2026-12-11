@@ -91,6 +91,10 @@ def get_preview(date_from=None, date_to=None, search=None, view="eligible", page
 		"total_in_view": len(selected_view),
 		"has_more": start + page_length < len(selected_view),
 		"eligible_names": [r["pick_list"] for r in rows if r["eligible"]],
+		"valuation_required": service.valuation_required(
+			company, [p for r in rows for p in (r.get("valuation_problems") or [])]
+		),
+		"can_register_costs": service.valuation_service.can_register(),
 		"confirmation_text": service.CONFIRMATION_TEXT,
 		"active_batch": _active_payload(company),
 	}
@@ -271,6 +275,27 @@ def get_status(batch_name, result=None, page=1, page_length=PREVIEW_PAGE_LENGTH)
 		"items": [_item_payload(row) for row in items],
 		"items_page": page,
 		"items_total": counts[result] if result else total,
+		**_valuation_payload(batch),
+	}
+
+
+def _valuation_payload(batch):
+	"""Products that blocked orders of this batch for lack of valuation,
+	grouped by product and re-resolved now; whether those orders can be
+	retried (finished batch, recorded valuation failures)."""
+	recorded = service.batch_valuation_problems(batch.name)
+	if not recorded:
+		return {"valuation_required": [], "valuation_failed_orders": 0, "can_retry_valuation": False}
+	pending, _resolved = service.valuation_service.refresh_problems(batch.company, recorded)
+	failed_orders = frappe.db.count(
+		service.ITEM,
+		{"completado_masivo": batch.name, "result": service.RESULT_ERROR, "valuation_problems": ["is", "set"]},
+	)
+	return {
+		"valuation_required": service.valuation_required(batch.company, pending),
+		"valuation_failed_orders": failed_orders,
+		"can_retry_valuation": bool(failed_orders) and batch.status == service.STATUS_DONE_WITH_ERRORS,
+		"can_register_costs": service.valuation_service.can_register(),
 	}
 
 
@@ -321,6 +346,16 @@ def resume(batch_name):
 	company = service.require_access()
 	_load_batch(batch_name, company)
 	service.resume(batch_name)
+	return get_status(batch_name)
+
+
+@frappe.whitelist(methods=["POST"])
+def retry_valuation_failed(batch_name):
+	"""Re-processes the orders of this batch that failed only for lack of
+	valuation (after their costs were registered)."""
+	company = service.require_access()
+	_load_batch(batch_name, company)
+	service.retry_valuation_failed(batch_name)
 	return get_status(batch_name)
 
 

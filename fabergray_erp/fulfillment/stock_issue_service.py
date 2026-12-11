@@ -65,9 +65,12 @@ class IncompleteStockIssueError(frappe.ValidationError):
 	detail = None
 
 
-class MissingValuationRateForForcedIssueError(frappe.ValidationError):
-	"""Forced issue (stock short): ERPNext has no valid valuation rate for a
-	line, so nothing is issued -- never valued at 0 or at an invented rate."""
+# Defined with the valuation resolver (fulfillment.valuation_service): one
+# class, so every caller and the client see the same exc_type.
+from fabergray_erp.fulfillment.valuation_service import (  # noqa: E402
+	MissingValuationRateForForcedIssueError,
+	ValuationRateMismatchError,
+)
 
 
 class PickListStockIssueOverflowError(frappe.ValidationError):
@@ -350,30 +353,15 @@ def allow_negative_stock_for_bodega(stock_entry):
 		setattr(frappe.local, _NEGATIVE_STOCK_SCOPE, previous)
 
 
-def _validate_valuation_rates_for_forced_issue(company, shortages):
+def _validate_valuation_rates_for_forced_issue(company, shortages, orders=None):
 	"""All or nothing: every short item/warehouse needs a valid (> 0)
-	valuation rate through ERPNext's own chain (last SLE of that item and
-	warehouse -> Item valuation/standard rate -> buying Item Price)."""
-	from erpnext.stock.stock_ledger import get_valuation_rate
+	valuation rate under EXACTLY the conditions ERPNext uses when it posts
+	the movement (company currency included -- see
+	fulfillment.valuation_service). Raises with the full list of products,
+	never only the first. Returns {(item, warehouse): validated rate}."""
+	from fabergray_erp.fulfillment import valuation_service
 
-	for shortage in shortages:
-		rate = get_valuation_rate(
-			shortage["item_code"],
-			shortage["warehouse"],
-			"Stock Entry",
-			"",
-			company=company,
-			raise_error_if_no_rate=False,
-		)
-		if flt(rate) <= 0:
-			frappe.throw(
-				_(
-					"No se puede completar el pedido sin inventario porque el artículo {0} "
-					"no tiene una tasa de valoración válida."
-				).format(shortage["item_code"]),
-				title=_("Sin tasa de valoración"),
-				exc=MissingValuationRateForForcedIssueError,
-			)
+	return valuation_service.assert_forced_issue_valued(company, shortages, orders=orders)
 
 
 def create_stock_issue(pick_list_doc, rows=None, allow_shortage=False):
@@ -408,9 +396,12 @@ def create_stock_issue(pick_list_doc, rows=None, allow_shortage=False):
 			)
 
 	shortages = []
+	validated_rates = {}
 	if allow_shortage:
 		shortages = stock_shortages_for_issue(rows)
-		_validate_valuation_rates_for_forced_issue(pick_list_doc.company, shortages)
+		validated_rates = _validate_valuation_rates_for_forced_issue(
+			pick_list_doc.company, shortages, orders=[pick_list_doc.name]
+		)
 	else:
 		validate_stock_for_issue(rows)
 
@@ -455,6 +446,11 @@ def create_stock_issue(pick_list_doc, rows=None, allow_shortage=False):
 		if shortages:
 			with allow_negative_stock_for_bodega(entry):
 				entry.submit()
+			# The rate ERPNext really posted must be the one validated above
+			# (raises -> the caller rolls the whole completion back).
+			from fabergray_erp.fulfillment import valuation_service
+
+			valuation_service.assert_posted_rates(entry, shortages, validated_rates)
 		else:
 			entry.submit()
 	except NegativeStockError:

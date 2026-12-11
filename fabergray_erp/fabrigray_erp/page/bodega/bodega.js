@@ -1979,12 +1979,70 @@ fabergray_erp.Bodega = class Bodega {
 		});
 	}
 
+	after_finished() {
+		frappe.show_alert({ message: "✓ " + __("Pedido alistado correctamente"), indicator: "green" });
+		this.state.view = "list";
+		this.state.pick_list = null;
+		this.state.detail = null;
+		this.state.section = this.state.return_section || "home";
+		return this.load_queue();
+	}
+
+	// "Productos sin tasa de valoración" -- public/js/valoracion_bodega.js.
+	// Jefe de Bodega / System Manager register the real unit cost and the
+	// order is retried (GUARDAR COSTOS Y REINTENTAR PEDIDO); anyone else sees
+	// the list and can retry once the cost is registered. The picked
+	// quantities are never touched: a refused completion wrote nothing.
+	open_valuation(pick_list) {
+		load_valuation_assets(() => {
+			const load = () => fabergray_erp.ValoracionBodega.call("get_pick_list_valuation", { pick_list });
+			load().then((data) => {
+				if (!data.groups.length) return;
+				dismiss_error_dialog();
+				const retry = (win) => this.retry_after_valuation(pick_list, win, load);
+				fabergray_erp.ValoracionBodega.open({
+					groups: data.groups,
+					can_register: data.can_register,
+					currency: data.currency,
+					intro: __(
+						"El pedido {0} no se completó: no se descontó nada y el alistamiento se conserva. Registra el costo unitario real de cada producto y reintenta.",
+						[pick_list]
+					),
+					register_args: { pick_list },
+					save_label: __("GUARDAR COSTOS Y REINTENTAR PEDIDO"),
+					on_saved: (_result, win) => retry(win),
+					alt_label: data.can_register ? null : __("REINTENTAR PEDIDO"),
+					on_alt: (win) => retry(win),
+				});
+			});
+		});
+	}
+
+	retry_after_valuation(pick_list, win, load) {
+		return this.call("finish_picking", { name: pick_list })
+			.then(() => {
+				win.busy = false;
+				win.close();
+				return this.after_finished();
+			})
+			.catch((r) => {
+				if (r && r.exc_type === "MissingValuationRateForForcedIssueError") {
+					dismiss_error_dialog();
+					return load().then((data) => win.set_groups(data.groups));
+				}
+				win.busy = false;
+				win.close();
+				return this.load_detail(pick_list);
+			});
+	}
+
 	finish_picking() {
 		if (this.busy) return;
 		frappe.confirm(__("¿Confirmas que terminaste de alistar este pedido?"), () => {
 			this.busy = true;
 			const $btn = this.$body.find(".fg-finish-btn").prop("disabled", true).addClass("fg-btn--loading");
-			this.call("finish_picking", { name: this.state.pick_list })
+			const pick_list = this.state.pick_list;
+			this.call("finish_picking", { name: pick_list })
 				.then(() => {
 					frappe.show_alert({ message: "✓ " + __("Pedido alistado correctamente"), indicator: "green" });
 					this.state.view = "list";
@@ -1993,10 +2051,17 @@ fabergray_erp.Bodega = class Bodega {
 					this.state.section = this.state.return_section || "home";
 					return this.load_queue();
 				})
-				.catch(() => {
+				.catch((r) => {
+					// Products without a valid valuation rate: the window lists
+					// ALL of them (nothing was issued, the picking is kept).
+					if (r && r.exc_type === "MissingValuationRateForForcedIssueError") {
+						// The window replaces the generic error dialog.
+						dismiss_error_dialog();
+						this.open_valuation(pick_list);
+					}
 					// Server already showed the exact validation/concurrency message;
 					// reload so the screen reflects the current true state.
-					return this.load_detail(this.state.pick_list);
+					return this.load_detail(pick_list);
 				})
 				.finally(() => {
 					this.busy = false;
@@ -2054,6 +2119,28 @@ function render_order_observations_html(observations) {
 
 function icon(name, extra_class) {
 	return `<svg class="fg-icon ${extra_class || ""}"><use href="#icon-${name}"></use></svg>`;
+}
+
+// The valuation window replaces Frappe's generic error dialog. Bootstrap
+// ignores hide() while a modal is still fading in, so close it now and
+// again once it is fully shown.
+function dismiss_error_dialog() {
+	const dialog = frappe.msg_dialog;
+	if (!dialog || !dialog.$wrapper) return;
+	const on_shown = () => dialog.hide();
+	dialog.$wrapper.one("shown.bs.modal", on_shown);
+	dialog.hide();
+	setTimeout(() => {
+		dialog.$wrapper.off("shown.bs.modal", on_shown); // never a later, unrelated message
+		if (dialog.display) dialog.hide();
+	}, 1000);
+}
+
+function load_valuation_assets(callback) {
+	frappe.require(
+		["/assets/fabergray_erp/js/valoracion_bodega.js", "/assets/fabergray_erp/css/valoracion_bodega.css"],
+		callback
+	);
 }
 
 function get_initials(name) {
@@ -2358,6 +2445,14 @@ fabergray_erp.BodegaCompletadoMasivo = class BodegaCompletadoMasivo {
 			: `<div class="fg-cm-banner fg-cm-banner--neutral">${icon("shield-check")} ${__(
 					"«Completar sin inventario» está DESACTIVADA: solo se completan pedidos con inventario suficiente."
 			  )}</div>`;
+		const valuation = (p.valuation_required || []).length
+			? `<div class="fg-cm-banner fg-cm-banner--danger fg-cm-valuation-banner">${icon("triangle-alert")} ${__(
+					"{0} producto(s) sin tasa de valoración bloquean {1} pedido(s) que se completarían sin inventario.",
+					[p.valuation_required.length, s.without_valuation]
+			  )} <button type="button" class="fg-cm-btn fg-cm-valuation">${
+					p.can_register_costs ? __("REGISTRAR COSTOS") : __("VER PRODUCTOS")
+			  }</button></div>`
+			: "";
 		const tiles = `
 			<div class="fg-cm-tiles">
 				<div class="fg-cm-tile fg-cm-tile--ok">${icon("circle-check-big")}<div><b>${s.eligible}</b><span>${__(
@@ -2395,6 +2490,7 @@ fabergray_erp.BodegaCompletadoMasivo = class BodegaCompletadoMasivo {
 			</div>
 			${tiles}
 			${policy}
+			${valuation}
 			<div class="fg-cm-tabs" role="tablist">
 				<button type="button" role="tab" class="fg-cm-tab ${this.state.tab === "eligible" ? "is-active" : ""}" data-tab="eligible">${__(
 			"Elegibles"
@@ -2695,6 +2791,26 @@ fabergray_erp.BodegaCompletadoMasivo = class BodegaCompletadoMasivo {
 					  )}</button></div>`
 					: ""
 			}
+			${
+				(st.valuation_required || []).length || st.can_retry_valuation
+					? `<div class="fg-cm-banner fg-cm-banner--danger fg-cm-valuation-banner">${icon("triangle-alert")} ${
+							(st.valuation_required || []).length
+								? __("{0} pedido(s) no se completaron porque {1} producto(s) no tienen tasa de valoración.", [
+										st.valuation_failed_orders,
+										st.valuation_required.length,
+								  ])
+								: __("Los costos de los {0} pedido(s) bloqueados por valoración ya están registrados.", [st.valuation_failed_orders])
+					  } ${
+							(st.valuation_required || []).length
+								? `<button type="button" class="fg-cm-btn fg-cm-valuation-status">${
+										st.can_register_costs ? __("REGISTRAR COSTOS Y REINTENTAR PEDIDOS") : __("VER PRODUCTOS")
+								  }</button>`
+								: st.can_retry_valuation
+								? `<button type="button" class="fg-cm-btn fg-cm-btn--success fg-cm-retry-valuation">${__("REINTENTAR PEDIDOS")}</button>`
+								: ""
+					  }</div>`
+					: ""
+			}
 			<div class="fg-cm-tabs" role="tablist">${filters
 				.map(
 					([value, label, count]) =>
@@ -2774,6 +2890,53 @@ fabergray_erp.BodegaCompletadoMasivo = class BodegaCompletadoMasivo {
 	}
 
 	// -- events ------------------------------------------------------------------
+	// -- valuation (public/js/valoracion_bodega.js) ------------------------------
+	open_valuation_preview() {
+		const p = this.state.preview;
+		load_valuation_assets(() => {
+			fabergray_erp.ValoracionBodega.open({
+				groups: p.valuation_required,
+				can_register: p.can_register_costs,
+				currency: (p.valuation_required[0] || {}).currency,
+				intro: __("Agrupado por producto: registra cada costo una sola vez para todos los pedidos que lo necesitan."),
+				register_args: {},
+				save_label: __("GUARDAR COSTOS Y ACTUALIZAR PEDIDOS"),
+				on_saved: (_result, win) => {
+					win.busy = false;
+					win.close();
+					return this.load_preview(true);
+				},
+			});
+		});
+	}
+
+	open_valuation_status() {
+		const st = this.state.status;
+		load_valuation_assets(() => {
+			fabergray_erp.ValoracionBodega.open({
+				groups: st.valuation_required,
+				can_register: st.can_register_costs,
+				currency: (st.valuation_required[0] || {}).currency,
+				intro: __("Agrupado por producto. Los pedidos fallidos no descontaron nada y conservan su alistamiento; al guardar se reintentan en este mismo lote."),
+				register_args: { batch: st.name },
+				save_label: st.can_retry_valuation ? __("GUARDAR COSTOS Y REINTENTAR PEDIDOS") : __("GUARDAR COSTOS"),
+				on_saved: (_result, win) => {
+					win.busy = false;
+					win.close();
+					return st.can_retry_valuation ? this.retry_valuation() : this.show_batch(st.name);
+				},
+			});
+		});
+	}
+
+	retry_valuation() {
+		const name = this.state.status && this.state.status.name;
+		if (!name) return;
+		return this.call("retry_valuation_failed", { batch_name: name }, "POST")
+			.then((status) => this.show_status(status))
+			.catch(() => this.show_batch(name));
+	}
+
 	bind() {
 		const $b = this.$body;
 		const reload = () => {
@@ -2787,6 +2950,9 @@ fabergray_erp.BodegaCompletadoMasivo = class BodegaCompletadoMasivo {
 			this.load_history();
 		});
 		$b.find(".fg-cm-open-active").on("click", (e) => this.show_batch($(e.currentTarget).data("name")));
+		$b.find(".fg-cm-valuation").on("click", () => this.open_valuation_preview());
+		$b.find(".fg-cm-valuation-status").on("click", () => this.open_valuation_status());
+		$b.find(".fg-cm-retry-valuation").on("click", () => this.retry_valuation());
 
 		// select
 		const on_date = (field) => (e) => {

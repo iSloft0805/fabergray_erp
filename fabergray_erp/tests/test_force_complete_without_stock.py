@@ -271,10 +271,12 @@ class TestForceCompleteWithoutStock(_StockIssueMixin, IntegrationTestCase):
 		frappe.db.rollback()
 
 		self.assertIn(
-			f"No se puede completar el pedido sin inventario porque el artículo {unvalued} "
-			"no tiene una tasa de valoración válida.",
+			"No se puede completar el pedido sin inventario porque 1 producto(s) no tienen una tasa de "
+			"valoración válida. No se descontó nada y el alistamiento se conserva.",
 			str(ctx.exception),
 		)
+		self.assertIn(unvalued, str(ctx.exception))
+		self.assertEqual([p["item_code"] for p in ctx.exception.problems], [unvalued])
 		self.assertEqual(frappe.db.get_value("Pick List", pl, "docstatus"), 0)
 		self.assertEqual(_stock_issues(pl), [])
 		self.assertEqual((flt(_actual(valued, self.wh_liq)), flt(_actual(unvalued, self.wh_liq))), (0, 0))
